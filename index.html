@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#f0efe7">
+    <meta name="description" content="A local single-cylinder gasoline engine test bench with live cutaway animation, dynamometer controls and exhaust gas analysis.">
+    <title>Piston Bench</title>
+    <link rel="icon" href="data:,">
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="wordmark">
+          <span class="brand-symbol" aria-hidden="true"><i></i></span>
+          <div><h1>Piston Bench</h1><p><span class="engine-description">Single cylinder · Four-stroke gasoline · </span><span id="displacement">250.0 cm³</span></p></div>
+        </div>
+        <div class="engine-actions">
+          <span id="engine-status" class="engine-status" role="status" data-state="stopped">Stopped</span>
+        </div>
+        <div class="top-actions">
+          <label class="volume-control" id="volume-control" hidden>
+            <span class="sr-only">Sound volume</span>
+            <input id="volume" type="range" min="0" max="100" value="64">
+          </label>
+          <button type="button" class="quiet-button" id="sound" aria-pressed="false"><span class="sound-icon" aria-hidden="true"></span><span id="sound-label">Enable sound</span></button>
+          <button type="button" class="quiet-button" id="model-notes" aria-label="Model notes"><span class="info-icon" aria-hidden="true">i</span><span class="model-text">Model</span></button>
+        </div>
+      </div>
+    </header>
+
+    <main class="shell">
+      <section class="instruments" aria-label="Live instruments">
+        <article class="instrument" data-meter="rpm">
+          <div class="meter-dial" aria-hidden="true"><i></i></div><div><h2>Engine speed</h2><p class="instrument-value" title="Instantaneous crankshaft speed"><strong data-value="instantRpm">0</strong><span>rpm</span></p></div>
+        </article>
+        <article class="instrument" data-meter="brakeTorque">
+          <div class="meter-dial" aria-hidden="true"><i></i></div><div><h2>Brake torque</h2><p class="instrument-value"><strong data-value="brakeTorque">0.0</strong><span>N·m</span></p></div>
+        </article>
+        <article class="instrument" data-meter="brakePower">
+          <div class="meter-dial" aria-hidden="true"><i></i></div><div><h2>Brake power</h2><p class="instrument-value"><strong data-value="brakePower">0.00</strong><span>kW</span></p></div>
+        </article>
+        <article class="instrument" data-meter="map">
+          <div class="meter-dial" aria-hidden="true"><i></i></div><div><h2>Manifold pressure</h2><p class="instrument-value"><strong data-value="map">101.3</strong><span>kPa(a)</span></p></div>
+        </article>
+        <article class="instrument" data-meter="dynoTorque">
+          <div class="meter-dial" aria-hidden="true"><i></i></div><div><h2>Dyno load</h2><p class="instrument-value"><strong data-value="dynoTorque">0.0</strong><span>N·m</span></p></div>
+        </article>
+        <article class="instrument" data-meter="exhaustTemp">
+          <div class="meter-dial" aria-hidden="true"><i></i></div><div><h2>Exhaust temperature</h2><p class="instrument-value"><strong data-value="exhaustTemp">—</strong><span>°C</span></p></div>
+        </article>
+      </section>
+
+      <div class="workbench">
+        <section class="cutaway" aria-labelledby="cutaway-title">
+          <div class="stage-heading">
+            <div>
+              <h2 id="cutaway-title">Cylinder cutaway</h2>
+              <p><span id="view-angle">068°</span> <span class="stage-dim">crank angle</span></p>
+            </div>
+            <label class="view-speed"><span class="view-speed-text">Playback</span>
+              <select id="view-speed" aria-label="Cutaway playback speed">
+                <option value="0.01">0.01×</option>
+                <option value="0.02">0.02×</option>
+                <option value="0.05">0.05×</option>
+                <option value="0.1">0.10×</option>
+                <option value="0.25">0.25×</option>
+                <option value="0.5">0.50×</option>
+                <option value="1" selected>1.00×</option>
+              </select>
+            </label>
+          </div>
+          <div class="stage-window">
+            <canvas id="engine-drawing" role="img" aria-label="Engine cutaway with crank, piston skirt and liner contact, angled valves, spark plug, gas tracers and flame fronts through the chamber and exhaust."></canvas>
+            <output id="combustion-alert" class="combustion-alert" hidden></output>
+            <button type="button" id="zoom-chamber" class="stage-button zoom-chamber" aria-pressed="false">Zoom chamber</button>
+          </div>
+          <div class="gas-legend" aria-label="Gas and liquid tracers"><span class="air">Air</span><span class="fresh">Unburned mix</span><span class="products">Burned gas</span><span class="flame">Flame front</span><span class="liquid">Liquid fuel</span></div>
+          <div class="stroke-strip" aria-label="Inspect a stroke">
+            <button type="button" class="stroke" data-stroke="0" data-view-angle="90" aria-pressed="true"><i aria-hidden="true"></i>Intake</button>
+            <button type="button" class="stroke" data-stroke="1" data-view-angle="270" aria-pressed="false" aria-label="Compression"><i aria-hidden="true"></i><span class="stroke-full">Compression</span><span class="stroke-short" aria-hidden="true">Comp.</span></button>
+            <button type="button" class="stroke" data-stroke="2" data-view-angle="368" aria-pressed="false" aria-label="Expansion"><i aria-hidden="true"></i><span class="stroke-full">Expansion</span><span class="stroke-short" aria-hidden="true">Exp.</span></button>
+            <button type="button" class="stroke" data-stroke="3" data-view-angle="630" aria-pressed="false"><i aria-hidden="true"></i>Exhaust</button>
+          </div>
+          <div class="view-controls">
+            <button type="button" id="inspect" class="stage-button" aria-pressed="false">Pause view</button>
+            <button type="button" id="step-back" class="stage-button step" aria-label="Step backward 15 crank degrees">−15°</button>
+            <input type="range" id="crank-angle" min="0" max="720" value="68" aria-label="Inspect crank angle in degrees">
+            <button type="button" id="step-forward" class="stage-button step" aria-label="Step forward 15 crank degrees">+15°</button>
+          </div>
+          <dl class="stage-readings">
+            <div class="fuel-reading"><dt>Unburned fuel vapor</dt><dd><span data-value="cylinderRawFuel">—</span> <small>mg</small></dd></div>
+            <div class="fuel-reading"><dt>Fuel burned this cycle</dt><dd><span data-value="fuelBurnedAtAngle">—</span> <small>mg</small></dd></div>
+            <div><dt>Cyl. pressure</dt><dd><span data-value="cylinderPressure">—</span> <small>bar(a)</small></dd></div>
+            <div><dt>Cyl. volume</dt><dd><span data-value="cylinderVolume">—</span> <small>cm³</small></dd></div>
+            <div><dt>Intake lift</dt><dd><span data-value="intakeValve">—</span> <small>mm</small></dd></div>
+            <div><dt>Exhaust lift</dt><dd><span data-value="exhaustValve">—</span> <small>mm</small></dd></div>
+          </dl>
+        </section>
+
+        <section class="panel bench-controls" aria-labelledby="controls-title">
+          <div class="panel-heading">
+            <h2 id="controls-title">Bench controls</h2>
+            <button type="button" class="quiet-button" id="reset">Reset bench</button>
+          </div>
+
+          <fieldset class="control-group run-controls">
+            <legend>Fuel &amp; ignition</legend>
+            <div class="switches">
+              <label class="switch-control"><input type="checkbox" data-toggle="ignition"><i aria-hidden="true"></i><span>Ignition</span></label>
+              <label class="switch-control"><input type="checkbox" data-toggle="fuel"><i aria-hidden="true"></i><span>Fuel metering</span></label>
+              <label class="switch-control" title="Cut fuel at the selected engine speed"><input type="checkbox" data-toggle="revLimiterEnabled" checked><i aria-hidden="true"></i><span>Rev limiter</span></label>
+            </div>
+            <div class="knob-grid five">
+              <div data-control="throttle" data-short-label="Throttle"></div>
+              <div data-control="lambda" data-short-label="Lambda"></div>
+              <div class="setting afr-setting">
+                <label class="dial-label" for="afr">Air–fuel ratio</label>
+                <div class="dial-io">
+                  <span class="number-field"><input id="afr" type="number" step="0.01" inputmode="decimal" aria-label="Air–fuel mass ratio"><span>:1</span></span>
+                </div>
+                <span id="mixture-type" class="mixture-type">Stoichiometric</span>
+              </div>
+              <div data-control="octane"></div>
+              <div data-control="idleBypass" data-short-label="Idle bypass"></div>
+            </div>
+            <div class="spark-timing">
+              <div data-control="advance"></div>
+              <div class="timing-scale">
+                <label for="timing-slider"><output id="timing-position">22° BTDC</output><span>Green band · 5–35° BTDC</span></label>
+                <input id="timing-slider" type="range" min="-360" max="360" step="1" value="22" aria-label="Spark timing relative to compression top dead center" aria-describedby="timing-reference">
+                <div class="timing-ends"><span>−360° retard</span><span>TDC</span><span>+360° advance</span></div>
+                <small class="sr-only" id="timing-reference">The green reference band spans 5 to 35 degrees before top dead center on the compression stroke. You can set the spark anywhere in the four-stroke cycle.</small>
+              </div>
+            </div>
+          </fieldset>
+
+          <div class="valve-groups">
+            <fieldset class="control-group intake-settings">
+              <legend><span class="swatch intake" aria-hidden="true"></span> Intake valve</legend>
+              <div class="knob-grid three">
+                <div data-control="intakeLift" data-short-label="Lift"></div>
+                <div data-control="intakeOpen" data-short-label="Opens"></div>
+                <div data-control="intakeClose" data-short-label="Closes"></div>
+              </div>
+            </fieldset>
+            <fieldset class="control-group exhaust-settings">
+              <legend><span class="swatch exhaust" aria-hidden="true"></span> Exhaust valve</legend>
+              <div class="knob-grid three">
+                <div data-control="exhaustLift" data-short-label="Lift"></div>
+                <div data-control="exhaustOpen" data-short-label="Opens"></div>
+                <div data-control="exhaustClose" data-short-label="Closes"></div>
+              </div>
+            </fieldset>
+            <fieldset class="control-group pressure-setting">
+              <legend>Exhaust</legend>
+              <div data-control="backPressure" data-short-label="Back pressure"></div>
+            </fieldset>
+          </div>
+
+          <fieldset class="control-group dyno-console">
+            <legend>Dynamometer</legend>
+            <div class="dyno-body">
+              <div class="dyno-command">
+                <label class="mode-control"><span class="sr-only">Absorber mode</span>
+                  <select id="dyno-mode">
+                    <option value="off">Free shaft</option>
+                    <option value="speed" selected>Speed hold</option>
+                    <option value="torque">Constant torque</option>
+                    <option value="hold">Brake to zero</option>
+                  </select>
+                </label>
+                <button class="limit-stop" id="dyno-stop" type="button" aria-pressed="true" title="Engage or release the 25 N·m torque stop"><i aria-hidden="true"></i><span id="limit-label">Stop on · 25 N·m</span></button>
+              </div>
+              <div class="load-gauge" id="load-gauge" data-limited="true">
+                <label for="load-demand">Brake command <output id="brake-command">0.0 N·m</output></label>
+                <div class="load-track"><div class="load-ticks"></div><i class="load-actual" title="Measured brake torque"></i><input id="load-demand" type="range" min="0" max="100" step="0.1" value="4" aria-label="Manual brake torque demand in newton metres"></div>
+                <div class="scale-labels" aria-hidden="true"><span>0</span><span>25</span><span>50</span><span>75</span><span>100 N·m</span></div>
+              </div>
+            </div>
+            <div class="knob-grid three">
+              <div data-dyno-modes="speed" data-control="dynoSpeed" data-short-label="Target speed"></div>
+              <div data-dyno-modes="torque" data-control="dynoTorque" data-short-label="Brake load"></div>
+              <div data-dyno-modes="speed" data-control="dynoLimit" data-short-label="Torque limit"></div>
+            </div>
+          </fieldset>
+
+          <div class="setup-selector" role="group" aria-label="Setup instruments">
+            <button type="button" data-setup="geometry" aria-pressed="false">Geometry</button>
+            <button type="button" data-setup="ambient" aria-pressed="true">Temperatures</button>
+            <button type="button" data-setup="mounts" aria-pressed="false">Mounts / starter</button>
+            <button type="button" data-setup="all" aria-pressed="false">All</button>
+          </div>
+          <fieldset class="control-group" data-setup-panel="geometry">
+            <legend>Engine geometry &amp; inertia</legend>
+            <div class="knob-grid three">
+              <div data-control="bore" data-short-label="Bore"></div>
+              <div data-control="stroke" data-short-label="Stroke"></div>
+              <div data-control="compression" data-short-label="Comp. ratio"></div>
+              <div data-control="rodRatio" data-short-label="Rod / stroke"></div>
+              <div data-control="inertia" data-short-label="Flywheel inertia"></div>
+              <div data-control="skirtClearance" data-short-label="Skirt clearance"></div>
+            </div>
+          </fieldset>
+
+          <fieldset class="control-group" data-setup-panel="ambient">
+            <legend>Temperatures and test conditions</legend>
+            <div class="knob-grid four">
+              <div data-control="ambientPressure" data-short-label="Ambient pressure"></div>
+              <div data-control="ambientTemp" data-short-label="Intake air"></div>
+              <div data-control="coolantTemp" data-short-label="Coolant"></div>
+              <div data-control="blockMass" data-short-label="Block mass"></div>
+              <div data-control="revLimit"></div>
+              <div data-control="hotSpotTemp" data-short-label="Hot spot heater"></div>
+              <div data-control="kernelRadius" data-short-label="Kernel radius"></div>
+            </div>
+          </fieldset>
+          <div class="drive-groups" data-setup-panel="mounts">
+            <fieldset class="control-group"><legend>Engine mounts</legend><div class="knob-grid three">
+              <div data-control="blockInertia" data-short-label="Block inertia"></div>
+              <div data-control="mountStiffness" data-short-label="Stiffness"></div>
+              <div data-control="mountDamping" data-short-label="Damping"></div>
+            </div></fieldset>
+            <fieldset class="control-group"><legend>Electric starter</legend><div class="knob-grid three">
+              <div data-control="starterTorque" data-short-label="Stall torque"></div>
+              <div data-control="starterSpeed" data-short-label="No-load speed"></div>
+              <div data-control="starterRise" data-short-label="Rise time"></div>
+            </div></fieldset>
+          </div>
+          <div class="operator-station" aria-label="Engine switchgear">
+            <button type="button" id="contact" class="contact-key" aria-label="Ignition key" aria-pressed="false"><i aria-hidden="true"></i><span>Ignition key</span><b id="contact-state">OFF</b></button>
+            <button type="button" id="starter" class="start-button" aria-label="Starter, hold to crank" aria-pressed="false"><i aria-hidden="true"></i><span>Starter<small>Hold to crank</small></span></button>
+            <button type="button" id="push-shaft" title="Apply a brief torque pulse to the crankshaft through an external roller"><span>Bump start<small>Roller drive</small></span></button>
+            <button type="button" id="dry-chamber" class="service-button" aria-label="Clean and dry the chamber and spark plug" aria-describedby="plug-condition"><i aria-hidden="true"></i><span>Clean and dry<small id="plug-condition" role="status">Dry plug</small></span></button>
+          </div>
+        </section>
+
+        <aside class="analysis-panel" aria-label="Measurements">
+          <section class="panel exhaust-panel" aria-labelledby="exhaust-title">
+            <div class="panel-heading"><div><h2 id="exhaust-title">Exhaust gas analysis</h2><p class="panel-caption">Runner outlet · dry basis</p></div></div>
+            <table class="gas-table">
+              <caption class="sr-only">Estimated dry exhaust gas concentrations</caption>
+              <tbody>
+                <tr><th scope="row"><b>CO₂</b> Carbon dioxide</th><td><span data-value="co2">—</span> <small>vol%</small></td></tr>
+                <tr><th scope="row"><b>O₂</b> Oxygen</th><td><span data-value="o2">—</span> <small>vol%</small></td></tr>
+                <tr><th scope="row"><b>CO</b> Carbon monoxide</th><td><span data-value="co">—</span> <small>vol%</small></td></tr>
+                <tr><th scope="row"><b>HC</b> Hydrocarbons</th><td><span data-value="hc">—</span> <small>ppmC</small></td></tr>
+                <tr><th scope="row"><b>NOₓ</b> Nitrogen oxides</th><td><span data-value="nox">—</span> <small>ppm</small></td></tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section class="panel plot-panel" aria-labelledby="pressure-title">
+            <div class="panel-heading">
+              <div><h2 id="pressure-title">Shaft speed</h2><p class="panel-caption" id="pressure-caption">Instantaneous · last 6 s</p></div>
+              <div class="plot-modes" role="group" aria-label="Cycle diagram">
+                <button type="button" data-plot-mode="speed" aria-pressed="true" title="Instantaneous crankshaft speed over the last six seconds">rpm</button>
+                <button type="button" data-plot-mode="thermal" aria-pressed="false" title="Component and coolant temperatures over the last two minutes">°C</button>
+                <button type="button" data-plot-mode="volume" aria-pressed="false" title="Pressure versus volume">P–V</button>
+                <button type="button" data-plot-mode="angle" aria-pressed="false" title="Pressure versus crank angle">P–θ</button>
+                <button type="button" data-plot-mode="torque" aria-pressed="false" title="Gas torque versus crank angle">T–θ</button>
+                <button type="button" data-plot-mode="burn" aria-pressed="false" title="Fraction of trapped fuel burned versus crank angle">Burn</button>
+                <button type="button" data-plot-mode="exhaust" aria-pressed="false" title="Exhaust pressure rise versus unburned fuel in the pipe">Δp–m</button>
+                <button type="button" data-plot-mode="auto" aria-pressed="false" title="Heat-release rate in the last autoignition cycle">Auto kW</button>
+              </div>
+            </div>
+            <div class="thermal-legend" id="thermal-legend" hidden><span>Block</span><span>Head</span><span>Piston</span><span>Coolant</span></div>
+            <div class="plot-window"><canvas id="pressure-plot" role="img" aria-label="Instantaneous crankshaft speed over the last six seconds."></canvas></div>
+          </section>
+
+          <section class="panel quick-data" aria-labelledby="measurements-title">
+            <div class="panel-heading"><h2 id="measurements-title">Live data</h2><button class="quiet-button" id="show-data" type="button">All readings</button></div>
+            <dl class="quick-readings">
+              <div><dt>Engine block</dt><dd><span data-value="blockTemperature">—</span> <small>°C</small></dd></div>
+              <div><dt>Cylinder head</dt><dd><span data-value="chamberTemperature">—</span> <small>°C</small></dd></div>
+              <div><dt>Piston crown</dt><dd><span data-value="pistonTemperature">—</span> <small>°C</small></dd></div>
+              <div><dt>Coolant</dt><dd><span data-value="coolantTemperature">—</span> <small>°C</small></dd></div>
+              <div><dt>Block roll</dt><dd><span data-value="mountAngle">—</span> <small>°</small></dd></div>
+              <div><dt>Exhaust mass flow</dt><dd><span data-value="exhaustFlow">—</span> <small>g/s</small></dd></div>
+              <div><dt>Fuel burned / cycle</dt><dd><span data-value="fuelBurnedPerCycle">—</span> <small>mg</small></dd></div>
+              <div><dt>Raw fuel to exhaust</dt><dd><span data-value="rawExhaustFuel">—</span> <small>mg/cyc</small></dd></div>
+              <div><dt>Liquid on walls</dt><dd><span data-value="wallFilmMass">—</span> <small>mg</small></dd></div>
+              <div><dt>Liquid on plug</dt><dd><span data-value="plugFilmMass">—</span> <small>mg</small></dd></div>
+            </dl>
+            <button type="button" class="button secondary export-button" id="export-log">Export CSV</button>
+          </section>
+        </aside>
+      </div>
+    </main>
+
+    <dialog id="data-dialog" aria-labelledby="data-title">
+      <div class="dialog-header"><h2 id="data-title">Operating data</h2><button type="button" class="quiet-button" id="export-thermal" disabled>Thermal events CSV</button><form method="dialog"><button type="submit" class="button secondary">Close</button></form></div>
+      <div id="operating-data" class="operating-data"></div>
+    </dialog>
+
+    <dialog id="model-dialog" aria-labelledby="model-title">
+      <div class="dialog-header"><h2 id="model-title">Model notes</h2><form method="dialog"><button type="submit" class="button secondary">Close</button></form></div>
+      <div class="dialog-body">
+        <p>The reference configuration is a 72 mm bore, 61.4 mm stroke, naturally aspirated gasoline single with one intake and one exhaust poppet valve.</p>
+        <h3>Cycle and dynamometer</h3>
+        <p>Hold Starter to crank with the ignition key in either position. The key powers the spark circuit. Fuel metering can deliver gasoline with the key off. Switch fuel off to crank dry. Bump start applies a short mechanical push to the shaft. The rpm graph shows compression dips and individual firing impulses.</p>
+        <p>The dynamometer models a passive hysteresis brake. Free shaft releases the load. With the torque stop engaged, manual demand is limited to 25 N·m and tapers as the flywheel runs low on energy for the next compression stroke. Release the stop for the full 100 N·m range and Brake to zero. At standstill, the load cell reads the torque reacting against the shaft, and absorbed power is zero.</p>
+        <p>The crank follows cylinder pressure, slider-crank geometry, friction, starter torque and flywheel inertia. The equal and opposite torque excites the block on its elastic mounts. Live data reports block rotation, instantaneous shaft speed and peak-to-peak speed variation. Mount stiffness, damping and block inertia are adjustable.</p>
+        <h3>Charge motion and exhaust</h3>
+        <p>During coast-down, compression takes energy from the shaft and expansion returns part of it. Closing the throttle increases pumping losses. Ring leakage, heat transfer and mechanical friction dissipate energy. Select T–θ for signed gas torque over the cycle. All readings gives compression and expansion work, engine braking torque and stored shaft energy. Geometry controls the combined rotational inertia, initially 0.070 kg·m².</p>
+        <p>Turquoise dots mark fresh mixture and grey dashes mark spent gas. The pale contour follows the burning front. The cylinder readings show fuel remaining and fuel burned at the selected angle. The Burn diagram plots the fraction of trapped fuel consumed over 720°.</p>
+        <p>Blue marks show fuel on the chamber walls, crown and plug. Cold or rich cranking wets the plug. Severe plug fouling persists until you select Clean and dry or Reset bench. The flame area follows estimated burned gas volume. Intake tumble, mixture strength and residual gas affect its progress.</p>
+        <p>Spark timing covers the entire 720° cycle. Positive values advance the spark relative to compression TDC. Negative values retard it. The green 5–35° BTDC band is a reference for this bench. The rev limiter starts enabled and controls fuel cut independently of the dynamometer.</p>
+        <p>Fuel octane sets the research octane number (RON). Knock is rapid ignition of end gas during flame travel. A hot deposit or the independently heated surface can also ignite a fresh charge with the key off. If enough partial firings overcome the shaft losses, the engine keeps running through missed cycles. The status shows Running on. Cut Fuel metering to stop the fuel supply. All readings shows the heater, deposit and plug temperatures.</p>
+        <p>The exhaust header and tailpipe retain fuel, oxygen and heat between cycles. At 5,000 rpm, try Lambda 0.65 for two seconds and return it to 1.00. The first hot discharge can ignite the fuel left by rich misfires. Rapid heat release produces a sharp exhaust report. A quick lift to a small throttle opening can also send a late flame through the exhaust valve. All readings shows the fuel still in each pipe section and the number of exhaust afterfires.</p>
+        <p>Δp–m plots the mean and maximum pressure rise from completed cycles against the fuel present in the exhaust. Auto kW shows heat release through the last thermal firing. All readings also gives its cycle-average indicated power, the probability of quenching the last thermal kernel, and the number of failed kernels. Kernel radius sets the initial size of a hot ignition site.</p>
+        <p>Orange flashes mark fuel burning in the pipe. An external flame appears when hot gas and fuel react with air at the outlet. At 1× the cutaway includes flashes between display frames. The analyser samples discharge from the last completed cycle.</p>
+        <p>A light mark beside the piston skirt shows contact with the liner. Rod angle, gas pressure and reciprocating inertia determine the side thrust. Piston and liner expansion change the running clearance. The small sideways movement is enlarged for visibility. Geometry includes a cold skirt clearance adjustment. All readings gives the actual displacement in micrometres.</p>
+        <p>Under Temperatures you can set the intake air temperature, coolant supply temperature and effective aluminium block mass. Block mass ranges from 2 to 20 kg, initially 6 kg. The head, piston crown and block each store heat. Their temperatures respond over time to combustion, coolant and heat exchange between the parts, including after shutdown. The °C chart shows all three metals and the coolant for the past two minutes.</p>
+        <h3>View and data</h3>
+        <p>Playback starts at 1×. Slowing it stretches the exhaust pulses and starter sound. Very rich mixtures give intermittent, muffled exhaust pulses on the cycles that still burn. Pausing the cutaway silences playback while the physical bench and instruments continue. The pressure trace uses a motored reference while stopped. CSV keeps about five minutes of operating data.</p>
+        <ul class="reference-list">
+          <li><a href="https://doi.org/10.4271/910302" target="_blank" rel="noreferrer">SAE · Component temperatures during engine warm-up</a></li>
+          <li><a href="https://doi.org/10.4271/780080" target="_blank" rel="noreferrer">Douaud &amp; Eyzat · Autoignition delay and octane</a></li>
+          <li><a href="https://doi.org/10.4271/720085" target="_blank" rel="noreferrer">SAE · Engine and fuel factors in after-run</a></li>
+          <li><a href="https://doi.org/10.4271/2007-01-0007" target="_blank" rel="noreferrer">SAE · Knock onset and measured sound</a></li>
+          <li><a href="https://global.honda/en/technical-review/PDF/019-1/Vol.19-1e.pdf#page=164" target="_blank" rel="noreferrer">Honda · Piston skirt oil-film pressure and slap</a></li>
+          <li><a href="https://www.denso.com/global/en/products-and-services/automotive-service-parts-and-accessories/plug/basic/heatrange/" target="_blank" rel="noreferrer">DENSO · Plug temperature and pre-ignition</a></li>
+          <li><a href="https://www.faa.gov/sites/faa.gov/files/regulations_policies/handbooks_manuals/aviation/FAA-H-8083-32-AMT-Powerplant-Vol-2.pdf#page=173" target="_blank" rel="noreferrer">FAA · Backfiring and afterfiring</a></li>
+          <li><a href="https://www.magtrol.com/india/product/engine-dynamometers-ed-series/" target="_blank" rel="noreferrer">Magtrol · Hysteresis engine dynamometers</a></li>
+          <li><a href="https://support.haltech.com/portal/en/kb/articles/idle-control" target="_blank" rel="noreferrer">Haltech · Idle air bypass control</a></li>
+          <li><a href="https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/internal-combustion-engine-otto-cycle/" target="_blank" rel="noreferrer">NASA Glenn · Four-stroke Otto cycle</a></li>
+          <li><a href="https://ocw.mit.edu/courses/2-61-internal-combustion-engines-spring-2017/pages/lecture-notes/" target="_blank" rel="noreferrer">MIT OpenCourseWare · Internal Combustion Engines</a></li>
+          <li><a href="https://ocw.mit.edu/courses/2-61-internal-combustion-engines-spring-2017/resources/mit2_61s17_lec9/" target="_blank" rel="noreferrer">MIT OpenCourseWare · Spark-ignition combustion</a></li>
+          <li><a href="https://archive.epa.gov/oust/mtbe-a/web/pdf/ostpfin.pdf#page=31" target="_blank" rel="noreferrer">U.S. EPA · Gasoline exhaust trends by air–fuel ratio</a></li>
+        </ul>
+      </div>
+    </dialog>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
