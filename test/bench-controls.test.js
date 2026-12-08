@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Bench } from '../src/bench.js';
+import { TEST_PRESET_ID } from '../src/presets/index.js';
 import { torqueAt } from '../src/cycle.js';
 import { EngineAudioSignal } from '../src/audio-signal.js';
 import { readFileSync } from 'node:fs';
@@ -20,7 +21,7 @@ function advance(bench, seconds) {
 }
 
 function runningBench() {
-  const b = new Bench();
+  const b = new Bench(TEST_PRESET_ID);
   b.setContact(true);
   b.engageStarter();
   advance(b, 1);
@@ -31,7 +32,7 @@ function runningBench() {
 }
 
 test('starter, metering and ignition use independent switches', () => {
-  const b = new Bench();
+  const b = new Bench(TEST_PRESET_ID);
   b.setContact(true);
   advance(b, 0.3);
   assert.equal(b.rpm, 0);

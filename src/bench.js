@@ -1,9 +1,10 @@
-import { calculateCycle, clamp, torqueAt, wrapAngle } from './cycle.js';
+import { calculateCycle, clamp, engineTrace, traceAt, wrapAngle } from './cycle.js';
 import { FuelFilm, PLUG_FOULING_MASS } from './fuel-film.js';
 import { LHV } from './gas.js';
 import { rotatingFriction } from './piston.js';
-import { ALUMINUM_SPECIFIC_HEAT, ChamberMetal } from './thermal.js';
-import { defaultSettings, DYNO_STOP_TORQUE, DYNO_FULL_TORQUE, settingSpecs } from './settings.js';
+import { ChamberMetal } from './thermal.js';
+import { specFor } from './settings.js';
+import { DEFAULT_PRESET_ID, getPreset, presetSettings } from './presets/index.js';
 
 const FIRING_THRESHOLD_RPM = 120;
 const RAD_PER_RPM = Math.PI / 30;
@@ -12,10 +13,23 @@ export const combustionEvents = ['backfire', 'afterfire', 'knock', 'auto'];
 export const soundEvents = ['blowdown', 'slap', 'knock', 'backfire', 'afterfire'];
 
 export class Bench {
-  constructor() { this.reset(); }
+  constructor(presetId = DEFAULT_PRESET_ID) {
+    this.preset = getPreset(presetId);
+    this.reset();
+  }
+
+  loadPreset(presetId) {
+    this.preset = getPreset(presetId);
+    this.reset();
+  }
+
+  get cylinders() { return this.cycle?.geometry.cylinders ?? Math.max(1, Math.round(this.settings.cylinders)); }
+  get dynoStopTorque() { return this.preset.dyno.stopTorque; }
+  get dynoFullTorque() { return this.preset.dyno.fullTorque; }
+  spec(name) { return specFor(name, this.preset.ranges); }
 
   reset() {
-    this.settings = defaultSettings();
+    this.settings = presetSettings(this.preset.id);
     this.rpm = 0;
     this.meanRpm = 0;
     this.angle = 68;
@@ -33,7 +47,8 @@ export class Bench {
     this.cycle = null;
     this.cycleStart = calculateCycle(this.settings, 280, false, false).endState;
     this.cycleStart.film = new FuelFilm(this.settings.ambientTemp);
-    this.cycleStart.metal = new ChamberMetal(this.settings.bore / 1000, this.settings.blockMass, 22);
+    this.cycleStart.metal = new ChamberMetal(this.settings.bore / 1000, this.settings.blockMass / this.cylinders, 22,
+      undefined, this.settings.blockSpecificHeat);
     this.sparkDelivered = null;
     this.lastFireRotation = -Infinity;
     this.settingsRevision = 0;
@@ -69,9 +84,9 @@ export class Bench {
   }
 
   bounds(name) {
-    const { min, max } = settingSpecs[name];
+    const { min, max } = this.spec(name);
     if (this.settings.dynoStop) {
-      if (name === 'dynoTorque' || name === 'dynoLimit') return { min, max: DYNO_STOP_TORQUE };
+      if (name === 'dynoTorque' || name === 'dynoLimit') return { min, max: this.dynoStopTorque };
       if (name === 'dynoSpeed') return { min: 800, max };
     }
     return { min, max };
@@ -79,7 +94,8 @@ export class Bench {
 
   set(name, value) {
     if (name === 'wallTemp') name = 'coolantTemp';
-    if (settingSpecs[name]) {
+    if (name === 'cylinders') value = Math.round(value);
+    if (this.spec(name)) {
       const { min, max } = this.bounds(name);
       value = clamp(value, min, max);
     }
@@ -91,10 +107,10 @@ export class Bench {
     if (name === 'dynoStop' && value) {
       if (this.settings.dynoMode === 'hold') {
         this.settings.dynoMode = 'torque';
-        this.settings.dynoTorque = DYNO_STOP_TORQUE;
+        this.settings.dynoTorque = this.dynoStopTorque;
       }
-      this.settings.dynoTorque = Math.min(this.settings.dynoTorque, DYNO_STOP_TORQUE);
-      this.settings.dynoLimit = Math.min(this.settings.dynoLimit, DYNO_STOP_TORQUE);
+      this.settings.dynoTorque = Math.min(this.settings.dynoTorque, this.dynoStopTorque);
+      this.settings.dynoLimit = Math.min(this.settings.dynoLimit, this.dynoStopTorque);
       this.settings.dynoSpeed = Math.max(800, this.settings.dynoSpeed);
     }
     this.settingsRevision++;
@@ -161,21 +177,32 @@ export class Bench {
     return this.settings.starterTorque * reduction * engagement;
   }
 
+  // Bearing, valvetrain and windage drag for the whole engine.
+  get bearingFriction() {
+    const geometry = this.cycle.geometry;
+    return rotatingFriction({ ...geometry, swept: geometry.totalSwept }, this.rpm, this.physicalSample.blockTemp);
+  }
+
   get frictionTorque() {
-    return rotatingFriction(this.cycle.geometry, this.rpm, this.physicalSample.blockTemp) + this.cycle.rubbingWork / (4 * Math.PI);
+    return this.bearingFriction + this.cylinders * this.cycle.rubbingWork / (4 * Math.PI);
   }
 
   frictionAt(angle) {
-    const drag = rotatingFriction(this.cycle.geometry, this.rpm, this.physicalSample.blockTemp) + torqueAt(this.cycle, angle, 'rubbingTorque');
+    const drag = this.bearingFriction + traceAt(this.rubbingTrace, angle);
     return this.rpm > 0 ? drag : 1.18 * drag;
   }
 
-  get shaftTorque() { return this.shaftWork / (4 * Math.PI) - this.frictionTorque; }
+  gasTorqueAt(angle) { return traceAt(this.gasTrace, angle); }
+
+  // Indicated work of every cylinder over one four-stroke cycle.
+  get engineWork() { return this.cylinders * this.shaftWork; }
+
+  get shaftTorque() { return this.engineWork / (4 * Math.PI) - this.frictionTorque; }
 
   get dynoDemand() {
     const s = this.settings;
     if (s.dynoMode === 'off') return 0;
-    if (s.dynoMode === 'hold') return DYNO_FULL_TORQUE;
+    if (s.dynoMode === 'hold') return this.dynoFullTorque;
     if (s.dynoMode === 'torque') return s.dynoTorque;
     if (s.dynoSpeed === 0) return s.dynoLimit;
     return clamp(Math.max(0, this.shaftTorque) + 0.028 * (this.meanRpm - s.dynoSpeed) + this.dynoTrim, 0, s.dynoLimit);
@@ -190,7 +217,7 @@ export class Bench {
       return demand * clamp((equivalentRpm - 280) / 420, 0, 1);
     }
     // At rest a passive absorber reacts only the positive torque actually applied.
-    if (this.rpm === 0) return Math.min(demand, Math.max(0, torqueAt(this.cycle, this.angle) +
+    if (this.rpm === 0) return Math.min(demand, Math.max(0, this.gasTorqueAt(this.angle) +
       this.starterTorque + this.pushTorque - this.frictionAt(this.angle)));
     return demand;
   }
@@ -212,6 +239,8 @@ export class Bench {
     this.soakTime = 0;
     this.cycle = calculateCycle(this.settings, rpm, spark, this.fuelSchedule, this.cycleStart, this.cycleIndex, replay);
     this.cycle.rollTrace = this.lastRollTrace;
+    this.gasTrace = engineTrace(this.cycle, 'gasTorque');
+    this.rubbingTrace = engineTrace(this.cycle, 'rubbingTorque');
     this.mapRpm = this.meanRpm;
     this.mapTime = this.time;
     this.wasFuelOn = fuel;
@@ -259,7 +288,7 @@ export class Bench {
       }
     }
     const midAngle = oldAngle + oldRpm * 3 * dt;
-    const gas = torqueAt(this.cycle, midAngle);
+    const gas = this.gasTorqueAt(midAngle);
     const friction = this.frictionAt(midAngle);
     this.instantTorque = gas;
     this.instantFriction = moving ? friction : 0;
@@ -305,6 +334,7 @@ export class Bench {
       if (bin <= 180) {
         this.rollTrace[bin] = roll;
         this.recordSample(this.cycle.samples[bin], exhaustExposure);
+        this.recordOtherCylinders(bin);
       }
     }
     if (end >= 720) {
@@ -362,6 +392,24 @@ export class Bench {
         event.strength = strength;
       }
     }
+    this.recordSoundEvents(sample);
+  }
+
+  // The other cylinders repeat cylinder 1's cycle one firing interval apart.
+  // Counters and the cutaway follow cylinder 1; the sound hears every cylinder.
+  recordOtherCylinders(bin) {
+    const cylinders = this.cylinders;
+    if (cylinders === 1) return;
+    const lastBin = this.cycle.samples.length - 1;
+    for (let k = 1; k < cylinders; k++) {
+      const shifted = bin - Math.round(k * lastBin / cylinders);
+      const source = shifted >= 0 ? this.cycle : this.lastDischargeCycle;
+      const sample = source?.samples[shifted >= 0 ? shifted : shifted + lastBin];
+      if (sample) this.recordSoundEvents(sample);
+    }
+  }
+
+  recordSoundEvents(sample) {
     for (const kind of soundEvents) {
       const strength = sample[kind + 'Pulse'];
       if (strength > 0.006) this.soundHistory.push({ kind, strength, time: this.time,
@@ -412,16 +460,19 @@ export class Bench {
     const runner = cycle.checkpoints[this.physicalIndex];
     const brakeTorque = moving ? this.shaftTorque : 0;
     const brakePower = brakeTorque * angularSpeed;
-    const fuel = moving ? cycle.admittedFuel * frequency : 0;
-    const exhaustFlow = moving && discharge ? Math.max(0, discharge.netExhaust * frequency) : 0;
-    const canSampleExhaust = exhaustFlow > 0.00002;
+    // Flows and work are per cylinder in the cycle; the engine has `cylinders` of them.
+    const cylinders = this.cylinders;
+    const engineFrequency = frequency * cylinders;
+    const fuel = moving ? cycle.admittedFuel * engineFrequency : 0;
+    const exhaustFlow = moving && discharge ? Math.max(0, discharge.netExhaust * engineFrequency) : 0;
+    const canSampleExhaust = exhaustFlow > 0.00002 * cylinders;
     return {
       time: this.time,
       wallFilmMass: physical.wallFilm * 1e6, plugFilmMass: physical.plugFilm * 1e6,
       plugWetness: 100 * clamp(physical.plugFilm / PLUG_FOULING_MASS, 0, 1),
       plugTemperature: physical.tipTemp, plugFouled: Boolean(physical.plugFouled),
       pistonTemperature: physical.pistonTemp, chamberTemperature: physical.headTemp,
-      blockTemperature: physical.blockTemp, blockHeatCapacity: this.settings.blockMass * ALUMINUM_SPECIFIC_HEAT / 1000,
+      blockTemperature: physical.blockTemp, blockHeatCapacity: this.settings.blockMass * this.settings.blockSpecificHeat / 1000,
       coolantTemperature: this.settings.coolantTemp, inletTemperature: this.settings.ambientTemp,
       knockCount: this.lastCombustion.knock.count, preignitionCount: this.lastCombustion.auto.count,
       autoAttempts: this.autoAttempts, autoMisses: this.autoMisses,
@@ -447,26 +498,27 @@ export class Bench {
       instantFriction: this.instantFriction, shaftEnergy: 0.5 * this.settings.inertia * angularSpeed ** 2,
       compressionWork: moving && discharge ? discharge.compressionWork : null,
       expansionWork: moving && discharge ? discharge.expansionWork : null,
-      pumpingLoss: moving && discharge ? -discharge.pumpWork / (4 * Math.PI) : null,
-      overrunTorque: moving && discharge ? Math.max(0, this.frictionTorque - discharge.work / (4 * Math.PI)) : null,
-      freshAirFlow: moving ? cycle.freshAir * frequency * 1000 : 0, idleAirFlow: moving ? cycle.idleAir * frequency * 1000 : 0,
+      pumpingLoss: moving && discharge ? -cylinders * discharge.pumpWork / (4 * Math.PI) : null,
+      overrunTorque: moving && discharge ? Math.max(0, this.frictionTorque - cylinders * discharge.work / (4 * Math.PI)) : null,
+      freshAirFlow: moving ? cycle.freshAir * engineFrequency * 1000 : 0, idleAirFlow: moving ? cycle.idleAir * engineFrequency * 1000 : 0,
       brakeTorque,
       brakePower: brakePower / 1000,
       map: moving ? cycle.map / 1000 : this.settings.ambientPressure,
       backPressure: this.settings.ambientPressure + this.settings.backPressure,
       dynoTorque: this.dynoTorque,
       dynoPower: this.dynoTorque * angularSpeed / 1000,
+      cylinders,
       starterTorque: this.starterTorque,
-      indicatedTorque: moving ? this.shaftWork / (4 * Math.PI) : 0,
-      indicatedPower: moving ? this.shaftWork * frequency / 1000 : 0,
+      indicatedTorque: moving ? this.engineWork / (4 * Math.PI) : 0,
+      indicatedPower: moving ? this.engineWork * frequency / 1000 : 0,
       frictionTorque: moving ? this.frictionTorque : 0,
       imep: moving ? this.shaftWork / cycle.geometry.swept / 1e5 : null,
-      bmep: moving ? brakeTorque * 4 * Math.PI / cycle.geometry.swept / 1e5 : null,
+      bmep: moving ? brakeTorque * 4 * Math.PI / cycle.geometry.totalSwept / 1e5 : null,
       pmep: moving ? cycle.pumpWork / cycle.geometry.swept / 1e5 : null,
       bsfc: fuel > 0 && brakePower > 50 ? fuel * 3.6e9 / brakePower : null,
       efficiency: fuel > 0 && brakePower > 0 ? 100 * brakePower / (fuel * LHV) : null,
       meanPistonSpeed: 2 * cycle.geometry.stroke * this.rpm / 60,
-      airFlow: moving ? Math.max(0, cycle.intakeMass * frequency * 1000) : 0,
+      airFlow: moving ? Math.max(0, cycle.intakeMass * engineFrequency * 1000) : 0,
       fuelFlow: fuel * 3600,
       exhaustFlow: exhaustFlow * 1000,
       peakPressure: moving ? cycle.peakPressure / 1e5 : null,
@@ -479,7 +531,7 @@ export class Bench {
       ve: moving ? cycle.volumetricEfficiency * 100 : null,
       lambda: moving ? cycle.actualLambda : null,
       burnDuration: this.firing ? cycle.burnDuration : null,
-      firingRate: this.firedCycles.length ? frequency * this.firedCycles.reduce((a, b) => a + b) / this.firedCycles.length : 0,
+      firingRate: this.firedCycles.length ? engineFrequency * this.firedCycles.reduce((a, b) => a + b) / this.firedCycles.length : 0,
       exhaustTemp: canSampleExhaust && discharge.exhaustTemperature !== null ? discharge.exhaustTemperature - 273.15 : null,
       co2: canSampleExhaust ? discharge.exhaust.co2 : null,
       co: canSampleExhaust ? discharge.exhaust.co : null,

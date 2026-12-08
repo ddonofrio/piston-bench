@@ -1,6 +1,17 @@
 # Piston Bench
 
-A local Vite simulator for a naturally aspirated, single-cylinder, four-stroke gasoline engine.
+A local Vite simulator for naturally aspirated, four-stroke gasoline engines, from a single-cylinder test engine to a multi-cylinder car engine. It is the engine model for a car video game, where engines are tuned and measured on the dynamometer.
+
+## Engine presets
+
+**Engine preset**, next to **Reset bench**, loads a complete engine. Every control stays adjustable afterwards, and **Reset bench** returns to the selected preset.
+
+- **Chevrolet Chevette Scooter (1976)**, the default: the North American 1.4 L engine. 1,398 cm³ inline-four, 82.0 × 66.2 mm, belt-driven SOHC, two valves per cylinder, firing order 1-3-4-2, single-barrel carburetor, cast-iron block, 8.0:1 compression, rated 52 hp (39 kW) SAE net and 95 N·m. Cam timing, valve sizes, carburetor throttle bore, rod length, flywheel and starter have no published figures: they are typical values for the era, tuned so a full-throttle sweep gives about 98 N·m at 2,000–2,500 rpm and 40 kW at 5,500 rpm. [GM Heritage](https://www.gm.com/heritage/collection/chevrolet/1976-chevrolet-chevette) · [Automobile-catalog](https://www.automobile-catalog.com/car/1976/187670/chevrolet_chevette_scooter.html) · [Metro Moulded Parts](https://metroparts.com/Classic-Car-Guides-Ratings-Features/Chevrolet/1976-Chevrolet-Chevette-Catalog/) · [Chevettemaniac](http://www.chevettemaniac.com/ficha.html)
+- **Generic single-cylinder test engine**: the 250 cm³ research single the bench started with. The test suite is calibrated against it.
+
+A preset is one data file in `src/presets/`: engine metadata, dynamometer capacity, gauge scales, control range overrides and setting values, with sources for published figures and a list of estimated ones. Add a vehicle by adding a file and registering it in `src/presets/index.js`.
+
+**Geometry → Cylinders** sets the number of identical, evenly firing cylinders. The solver integrates one cylinder; the shaft receives the sum of every cylinder's gas and ring-friction torque, each one firing interval later, and the sound hears every firing. Bearing and valvetrain friction, flows, power and BMEP cover the whole engine. Valve head diameters and the throttle bore are adjustable; the throttle and idle bypass feed all cylinders. The cutaway, combustion counters and per-cycle masses describe cylinder 1. Cylinder-to-cylinder differences and manifold interaction between cylinders are outside the model.
 
 ## Run
 

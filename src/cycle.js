@@ -22,13 +22,18 @@ export function dimensions(settings) {
   const stroke = settings.stroke / 1000;
   const area = Math.PI * bore ** 2 / 4;
   const swept = area * stroke;
+  const cylinders = Math.max(1, Math.round(settings.cylinders ?? 1));
   return {
-    bore, stroke, area, swept,
+    bore, stroke, area, swept, cylinders,
+    // Every cylinder is identical and fires at an even interval. The solver
+    // integrates one cylinder; whole-engine figures scale or phase-shift it.
+    totalSwept: swept * cylinders,
+    firingInterval: 720 / cylinders,
     clearance: swept / (settings.compression - 1),
     crank: stroke / 2,
     rod: stroke * settings.rodRatio,
-    intakeDiameter: bore * 0.37,
-    exhaustDiameter: bore * 0.31,
+    intakeDiameter: (settings.intakeValveDiameter ?? 0.37 * settings.bore) / 1000,
+    exhaustDiameter: (settings.exhaustValveDiameter ?? 0.31 * settings.bore) / 1000,
   };
 }
 
@@ -153,32 +158,19 @@ function ignitionCharge(gas, rpm, chargeSpeed, variation, enabled, referenceAirM
   return result;
 }
 
-export function calculateCycle(settings, rpm, ignition, fuel, initialState = null, cycleIndex = 0, replay = null) {
-  const geometry = dimensions(settings);
-  const outletArea = Math.PI * geometry.exhaustDiameter ** 2 / 4;
-  const ringArea = 0.19e-6 * geometry.bore / 0.072;
-  const inletTemp = settings.ambientTemp + 273.15;
-  const coolant = settings.wallTemp ?? settings.coolantTemp;
-  const ambient = settings.ambientPressure * 1000;
-  const referenceAirMass = ambient * geometry.swept / (GAS_CONSTANT * inletTemp);
-  const exhaustPressure = ambient + settings.backPressure * 1000;
-  const dt = ANGLE_STEP / (6 * Math.max(rpm, 180));
-  const meteringRatio = 1 / (STOICHIOMETRIC_AFR * settings.lambda);
-  const fuelChanges = typeof fuel === 'boolean' ? [] : fuel.changes;
-  const resumeIndex = replay?.index ?? 0;
-  const prior = replay?.previous?.checkpoints?.[resumeIndex];
-  const state = prior ?? initialState;
-  const metal = new ChamberMetal(geometry.bore, settings.blockMass ?? 6, coolant, state?.metal);
-  const sparkAt = prior?.sparkSeen ? prior.sparkAt : wrapAngle(360 - settings.advance);
-  const plenumVolume = 3 * geometry.swept;
-  const throttleDiameter = geometry.bore * 0.40;
-  const bypassArea = (settings.idleBypass ?? 0) * 1e-6;
-  const throttleArea = Math.PI * throttleDiameter ** 2 / 4 * 0.77 * (settings.throttle / 100) ** 2.6 + bypassArea;
-  const intakeDuration = 180 + settings.intakeOpen + settings.intakeClose;
-  const exhaustDuration = 180 + settings.exhaustOpen + settings.exhaustClose;
-  const intakeSeatArea = 0.66 * Math.PI * geometry.intakeDiameter ** 2 / 4;
-  const intakePortMass = ambient / (GAS_CONSTANT * inletTemp) * Math.PI * geometry.intakeDiameter ** 2 / 4 * geometry.bore;
-  const frames = Array.from({ length: SAMPLE_COUNT + 1 }, (_, index) => {
+// Kinematics and valve areas depend only on geometry and cam settings, yet
+// the bench re-evaluates the cycle many times a second. Keep a few recent
+// tables so a speed or throttle change does not rebuild them.
+const frameCache = new Map();
+const FRAME_CACHE_SIZE = 8;
+
+function crankFrames(settings, geometry, intakeDuration, exhaustDuration) {
+  const key = [settings.bore, settings.stroke, settings.compression, settings.rodRatio, geometry.intakeDiameter,
+    geometry.exhaustDiameter, settings.intakeOpen, settings.intakeClose, settings.intakeLift,
+    settings.exhaustOpen, settings.exhaustClose, settings.exhaustLift].join('|');
+  const cached = frameCache.get(key);
+  if (cached) return cached;
+  const built = Array.from({ length: SAMPLE_COUNT + 1 }, (_, index) => {
     const angle = index * ANGLE_STEP;
     const position = displacement(angle, geometry);
     const intake = valveLift(angle, -settings.intakeOpen, intakeDuration, settings.intakeLift);
@@ -199,6 +191,44 @@ export function calculateCycle(settings, rpm, ignition, fuel, initialState = nul
       exhaustArea: valveArea(valveLift(middle, 540 - settings.exhaustOpen, exhaustDuration, settings.exhaustLift), geometry.exhaustDiameter),
     };
   });
+
+  Object.freeze(built);
+  frameCache.set(key, built);
+  if (frameCache.size > FRAME_CACHE_SIZE) frameCache.delete(frameCache.keys().next().value);
+  return built;
+}
+
+export function calculateCycle(settings, rpm, ignition, fuel, initialState = null, cycleIndex = 0, replay = null) {
+  const geometry = dimensions(settings);
+  const outletArea = Math.PI * geometry.exhaustDiameter ** 2 / 4;
+  const ringArea = 0.19e-6 * geometry.bore / 0.072;
+  const inletTemp = settings.ambientTemp + 273.15;
+  const coolant = settings.wallTemp ?? settings.coolantTemp;
+  const ambient = settings.ambientPressure * 1000;
+  const referenceAirMass = ambient * geometry.swept / (GAS_CONSTANT * inletTemp);
+  const exhaustPressure = ambient + settings.backPressure * 1000;
+  const dt = ANGLE_STEP / (6 * Math.max(rpm, 180));
+  const meteringRatio = 1 / (STOICHIOMETRIC_AFR * settings.lambda);
+  const fuelChanges = typeof fuel === 'boolean' ? [] : fuel.changes;
+  const resumeIndex = replay?.index ?? 0;
+  const prior = replay?.previous?.checkpoints?.[resumeIndex];
+  const state = prior ?? initialState;
+  const metal = new ChamberMetal(geometry.bore, (settings.blockMass ?? 6) / geometry.cylinders, coolant, state?.metal,
+    settings.blockSpecificHeat);
+  const sparkAt = prior?.sparkSeen ? prior.sparkAt : wrapAngle(360 - settings.advance);
+  const plenumVolume = 3 * geometry.swept;
+  // The throttle and bypass feed every cylinder. Each cylinder's plenum sees
+  // its share of the total effective area.
+  const throttleDiameter = (settings.throttleDiameter ?? 400 * geometry.bore) / 1000;
+  const bypassArea = (settings.idleBypass ?? 0) * 1e-6 / geometry.cylinders;
+  const throttleArea = Math.PI * throttleDiameter ** 2 / 4 * 0.77 * (settings.throttle / 100) ** 2.6 / geometry.cylinders + bypassArea;
+  const intakeDuration = 180 + settings.intakeOpen + settings.intakeClose;
+  const exhaustDuration = 180 + settings.exhaustOpen + settings.exhaustClose;
+  const intakeSeatArea = 0.66 * Math.PI * geometry.intakeDiameter ** 2 / 4;
+  const intakePortMass = ambient / (GAS_CONSTANT * inletTemp) * Math.PI * geometry.intakeDiameter ** 2 / 4 * geometry.bore;
+  // The film model's plug coefficients were set for a 72 mm bore.
+  const plugExposure = Math.min(1, (0.072 / geometry.bore) ** 2);
+  const frames = crankFrames(settings, geometry, intakeDuration, exhaustDuration);
 
   let volume = prior ? frames[resumeIndex].volume : geometry.clearance;
   let temp = state?.temp ?? metal.head + 273.15;
@@ -397,7 +427,7 @@ export function calculateCycle(settings, rpm, ignition, fuel, initialState = nul
           const meteredFuel = intakeDelta * injectionRatio;
           plenumFreshAir *= 1 - intakeDelta / plenum.mass;
           const charge = intakeDelta + meteredFuel;
-          const liquid = film.deposit(meteredFuel, wallTemp - 273.15, settings.ambientTemp, rpm, settings.lambda);
+          const liquid = film.deposit(meteredFuel, wallTemp - 273.15, settings.ambientTemp, rpm, settings.lambda, plugExposure);
           const vaporFuel = meteredFuel - liquid;
           const energy = cylinder.mass * CV * temp + (charge - liquid) * CP * plenumTemp;
           const intakeEnergy = plenum.mass * CV * plenumTemp - intakeDelta * CP * plenumTemp;
@@ -730,4 +760,23 @@ export function sampleCycle(cycle, angle) {
   const point = {};
   for (const key of Object.keys(left)) point[key] = left[key] + (right[key] - left[key]) * fraction;
   return point;
+}
+
+// Whole-engine trace of a per-cylinder field: the sum over every cylinder,
+// each lagging the previous by one firing interval. Sampled on the cycle grid.
+export function engineTrace(cycle, field, cylinders = cycle.geometry.cylinders) {
+  const trace = new Float64Array(SAMPLE_COUNT + 1);
+  const interval = CRANK_DEGREES / cylinders;
+  for (let index = 0; index <= SAMPLE_COUNT; index += 1) {
+    let sum = 0;
+    for (let k = 0; k < cylinders; k += 1) sum += torqueAt(cycle, index * ANGLE_STEP - k * interval, field);
+    trace[index] = sum;
+  }
+  return trace;
+}
+
+export function traceAt(trace, angle) {
+  const index = wrapAngle(angle) / ANGLE_STEP;
+  const i = Math.floor(index);
+  return trace[i] + (trace[i + 1] - trace[i]) * (index - i);
 }

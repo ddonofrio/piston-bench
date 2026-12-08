@@ -22,7 +22,9 @@ export class FuelFilm {
     return removed;
   }
 
-  deposit(injectedFuel, wallTemp, inletTemp, rpm, lambda) {
+  // plugExposure scales the plug's share of the liquid. Wetted chamber area
+  // grows with bore² while the plug stays the same size.
+  deposit(injectedFuel, wallTemp, inletTemp, rpm, lambda, plugExposure = 1) {
     const slow = unit((2300 - rpm) / 1700);
     const coldWall = unit((135 - wallTemp) / 110);
     const rich = unit((1 - lambda) / 0.32);
@@ -30,7 +32,7 @@ export class FuelFilm {
     const fraction = 0.002 + slow * (0.10 + 0.16 * coldWall + 0.035 * coldAir) +
       rich * (0.055 + 0.14 * slow + 0.10 * coldWall);
     const liquid = injectedFuel * fraction;
-    const plugShare = (0.008 + 0.040 * slow + 0.022 * rich) * unit((200 - this.tipTemp) / 115);
+    const plugShare = plugExposure * (0.008 + 0.040 * slow + 0.022 * rich) * unit((200 - this.tipTemp) / 115);
     const onPlug = liquid * plugShare;
     this.wall += liquid - onPlug;
     this.plug += onPlug;

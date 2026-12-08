@@ -1,6 +1,4 @@
 export const STOICHIOMETRIC_AFR = 14.7;
-export const DYNO_STOP_TORQUE = 25;
-export const DYNO_FULL_TORQUE = 100;
 
 export const settingSpecs = {
   throttle: { label: 'Throttle opening', unit: '%', min: 0, max: 100, step: 1, initial: 38 },
@@ -16,15 +14,19 @@ export const settingSpecs = {
   exhaustClose: { label: 'Exhaust valve closes', unit: '° ATDC', min: 0, max: 50, step: 1, initial: 12 },
   backPressure: { label: 'Exhaust back pressure', unit: 'kPa(g)', min: 0, max: 75, step: 1, initial: 4 },
   dynoSpeed: { label: 'Dyno speed setpoint', unit: 'rpm', min: 0, max: 8500, step: 50, initial: 3000 },
-  dynoTorque: { label: 'Dyno brake load', unit: 'N·m', min: 0, max: DYNO_FULL_TORQUE, step: 0.1, initial: 4 },
-  dynoLimit: { label: 'Speed-control torque limit', unit: 'N·m', min: 0, max: DYNO_FULL_TORQUE, step: 0.5, initial: 22 },
+  dynoTorque: { label: 'Dyno brake load', unit: 'N·m', min: 0, max: 100, step: 0.1, initial: 4 },
+  dynoLimit: { label: 'Speed-control torque limit', unit: 'N·m', min: 0, max: 100, step: 0.5, initial: 22 },
   starterTorque: { label: 'Starter stall torque', unit: 'N·m', min: 0, max: 60, step: 0.1, initial: 36 },
   starterSpeed: { label: 'Starter no-load speed', unit: 'rpm', min: 250, max: 1200, step: 10, initial: 480 },
   starterRise: { label: 'Starter torque rise time', unit: 'ms', min: 30, max: 300, step: 5, initial: 200 },
+  cylinders: { label: 'Cylinders (even firing)', unit: 'cyl', min: 1, max: 8, step: 1, initial: 1 },
   bore: { label: 'Cylinder bore', unit: 'mm', min: 50, max: 95, step: 0.1, initial: 72 },
   stroke: { label: 'Piston stroke', unit: 'mm', min: 40, max: 85, step: 0.1, initial: 61.4 },
   compression: { label: 'Compression ratio', unit: ':1', min: 6, max: 14, step: 0.1, initial: 9.5 },
   rodRatio: { label: 'Rod-length / stroke', unit: ':1', min: 1.4, max: 2.4, step: 0.05, initial: 1.8 },
+  intakeValveDiameter: { label: 'Intake valve head diameter', unit: 'mm', min: 15, max: 50, step: 0.1, initial: 26.64 },
+  exhaustValveDiameter: { label: 'Exhaust valve head diameter', unit: 'mm', min: 12, max: 45, step: 0.1, initial: 22.32 },
+  throttleDiameter: { label: 'Throttle bore, all cylinders', unit: 'mm', min: 15, max: 80, step: 0.1, initial: 28.8 },
   skirtClearance: { label: 'Cold diametral skirt clearance', unit: 'µm', min: 20, max: 140, step: 1, initial: 65 },
   inertia: { label: 'Flywheel and coupling inertia', unit: 'kg·m²', min: 0.015, max: 0.35, step: 0.001, initial: 0.070 },
   blockInertia: { label: 'Block roll inertia', unit: 'kg·m²', min: 0.08, max: 1.5, step: 0.01, initial: 0.28 },
@@ -39,13 +41,32 @@ export const settingSpecs = {
   revLimit: { label: 'Rev limiter', unit: 'rpm', min: 3000, max: 9000, step: 50, initial: 7500 },
 };
 
-export function defaultSettings() {
+export const DEFAULT_TOGGLES = {
+  ignition: true,
+  fuel: true,
+  revLimiterEnabled: true,
+  dynoMode: 'speed',
+  dynoStop: true,
+  // Lumped block material, J/(kg·K). Aluminium by default; presets may use cast iron.
+  blockSpecificHeat: 900,
+};
+
+// A spec with a preset's range overrides applied. Labels and units never change.
+export function specFor(name, ranges = {}) {
+  const spec = settingSpecs[name];
+  return ranges[name] ? { ...spec, ...ranges[name] } : spec;
+}
+
+// Base values from the specs, then the preset's overrides.
+export function settingsFrom(overrides = {}) {
   return {
     ...Object.fromEntries(Object.entries(settingSpecs).map(([name, spec]) => [name, spec.initial])),
-    ignition: true,
-    fuel: true,
-    revLimiterEnabled: true,
-    dynoMode: 'speed',
-    dynoStop: true,
+    ...DEFAULT_TOGGLES,
+    ...overrides,
   };
+}
+
+// The base specs describe the generic single-cylinder test engine.
+export function defaultSettings() {
+  return settingsFrom();
 }

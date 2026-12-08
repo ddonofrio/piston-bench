@@ -3,7 +3,8 @@ import { Bench, combustionEvents } from './bench.js';
 import { clamp, sampleCycle, wrapAngle } from './cycle.js';
 import { drawCombustionCurve, drawPressurePlot, drawTimeTrace } from './graphics.js';
 import { drawEngine } from './engine-view.js';
-import { DYNO_FULL_TORQUE, DYNO_STOP_TORQUE, STOICHIOMETRIC_AFR, settingSpecs } from './settings.js';
+import { STOICHIOMETRIC_AFR, settingSpecs } from './settings.js';
+import { presets } from './presets/index.js';
 import { EngineSound } from './sound.js';
 
 const byId = (id) => document.getElementById(id);
@@ -215,6 +216,7 @@ function editSetting(name, input, commit) {
   }
   bench.set(name, clamp(value, spec.min, spec.max));
   updateSettingsFields(name, commit ? undefined : input);
+  if (name === 'cylinders') showPreset();
   lastReading = -Infinity;
 }
 
@@ -281,7 +283,7 @@ function updateDynoMode() {
   byId('dyno-mode').querySelector('[value="hold"]').disabled = limited;
   byId('load-gauge').dataset.limited = String(limited);
   byId('dyno-stop').setAttribute('aria-pressed', String(limited));
-  showValue(byId('limit-label'), limited ? 'Stop on · 25 N·m' : 'Stop off · 100 N·m');
+  showValue(byId('limit-label'), limited ? `Stop on · ${bench.dynoStopTorque} N·m` : `Stop off · ${bench.dynoFullTorque} N·m`);
   for (const element of dynoSettings) element.dataset.modeActive = String(element.dataset.dynoModes === mode);
 }
 byId('dyno-mode').addEventListener('change', (event) => {
@@ -312,6 +314,7 @@ byId('load-demand').addEventListener('input', (event) => {
 });
 
 function syncControls() {
+  showPreset();
   for (const name of settingsControls.keys()) updateSettingsFields(name);
   for (const input of toggles) input.checked = bench.settings[input.dataset.toggle];
   updateDynoMode();
@@ -407,8 +410,30 @@ byId('dry-chamber').addEventListener('click', () => {
   displayedCycle = bench.cycle;
   lastReading = -Infinity;
 });
-byId('reset').addEventListener('click', () => {
-  bench.reset();
+function showPreset() {
+  const { preset } = bench;
+  const full = bench.dynoFullTorque;
+  const demand = byId('load-demand');
+  demand.max = String(full);
+  const marks = [0, 0.25, 0.5, 0.75, 1].map(share => String(Math.round(full * share)));
+  marks[4] += ' N·m';
+  byId('load-scale').replaceChildren(...marks.map(text => Object.assign(document.createElement('span'), { textContent: text })));
+  byId('load-gauge').style.setProperty('--stop-share', `${100 * bench.dynoStopTorque / full}%`);
+  byId('engine-preset').value = preset.id;
+  const order = preset.engine.firingOrder.length > 1 ? ` · firing order ${preset.engine.firingOrder.join('-')}` : '';
+  showValue(byId('preset-summary'), preset.summary + order);
+  const cylinders = bench.cylinders;
+  const layout = cylinders === 1 ? 'Single cylinder' : `${cylinders} cylinders`;
+  showValue(byId('engine-description'), `${layout} · Four-stroke gasoline · `);
+  showValue(byId('cutaway-title'), cylinders === 1 ? 'Cylinder cutaway' : `Cylinder 1 of ${cylinders} · cutaway`);
+}
+
+const presetSelect = byId('engine-preset');
+presetSelect.replaceChildren(...presets.map(({ id, name }) => new Option(name, id)));
+
+function restartBench(presetId) {
+  if (presetId) bench.loadPreset(presetId);
+  else bench.reset();
   releaseStarter();
   displayedCycle = bench.cycle;
   displayedRpm = 0;
@@ -419,7 +444,10 @@ byId('reset').addEventListener('click', () => {
   byId('view-speed').value = String(viewSpeed);
   inspect(bench.angle, reducedMotion.matches);
   syncControls();
-});
+}
+
+byId('reset').addEventListener('click', () => restartBench());
+presetSelect.addEventListener('change', () => restartBench(presetSelect.value));
 
 const soundButton = byId('sound');
 async function enableSound() {
@@ -479,7 +507,7 @@ function readingsFor(sample, cycle = bench.cycle) {
     pistonPosition: sample.position * 1000,
     rodLength: bench.cycle.geometry.rod * 1000,
     overlap: bench.settings.intakeOpen + bench.settings.exhaustClose,
-    displacement: bench.cycle.geometry.swept * 1e6,
+    displacement: bench.cycle.geometry.totalSwept * 1e6,
   };
 }
 
@@ -494,8 +522,8 @@ function showReadings(values, sample) {
   }
 
   const speedScale = bench.settings.revLimiterEnabled ? bench.settings.revLimit : Math.max(10000, Math.ceil(values.rpm / 2000) * 2000);
-  const max = { rpm: speedScale, brakeTorque: 45, brakePower: 20, map: 115,
-    dynoTorque: bench.settings.dynoStop ? DYNO_STOP_TORQUE : DYNO_FULL_TORQUE, exhaustTemp: 1100 };
+  const max = { rpm: speedScale, brakeTorque: bench.preset.gauges.torque, brakePower: bench.preset.gauges.power, map: 115,
+    dynoTorque: bench.settings.dynoStop ? bench.dynoStopTorque : bench.dynoFullTorque, exhaustTemp: 1100 };
   for (const meter of meters) {
     const key = meter.dataset.meter;
     showGauge(meter, (key === 'rpm' ? values.instantRpm : values[key]) / max[key]);
@@ -518,7 +546,7 @@ function showReadings(values, sample) {
   showValue(byId('brake-command'), values.dynoDemand.toFixed(1) + ' N·m');
   byId('load-demand').value = String(values.dynoDemand);
   byId('load-demand').setAttribute('aria-valuetext', values.dynoDemand.toFixed(1) + ' N·m');
-  byId('load-gauge').style.setProperty('--measured', Math.min(100, values.dynoTorque) + '%');
+  byId('load-gauge').style.setProperty('--measured', Math.min(100, 100 * values.dynoTorque / bench.dynoFullTorque) + '%');
   showValue(byId('displacement'), `${values.displacement.toFixed(1)} cm³`);
   const captions = {
     thermal: 'Last 2 min · °C', speed: 'Instantaneous · last 6 s', burn: 'Trapped fuel · %',

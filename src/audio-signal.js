@@ -46,7 +46,7 @@ export class EngineAudioSignal {
         this.phaseCorrection = 0;
       } else {
         const error = (settings.phase - this.firePhase + 1.5) % 1 - 0.5;
-        const maxCorrection = 0.22 * settings.rpm / 120;
+        const maxCorrection = 0.22 * settings.rpm * (settings.cylinders ?? 1) / 120;
         this.phaseCorrection = Math.max(-maxCorrection, Math.min(maxCorrection, error * 12));
       }
     }
@@ -77,7 +77,7 @@ export class EngineAudioSignal {
       this.clock += dt;
       this.rpm += (this.target.rpm - this.rpm) * smoothing;
       this.starterLevel += (this.target.starter - this.starterLevel) * smoothing;
-      this.firePhase += Math.max(0, this.rpm / 120 + this.phaseCorrection) * dt;
+      this.firePhase += Math.max(0, this.rpm * (this.target.cylinders ?? 1) / 120 + this.phaseCorrection) * dt;
       if (this.firePhase >= 1) {
         this.firePhase -= 1;
         if (!this.target.events) {

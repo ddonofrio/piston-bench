@@ -384,7 +384,7 @@ dialog::backdrop { background: #172620a8; }
 .load-gauge output { font-weight: 750; color: #1d4434; white-space: nowrap; }
 .load-track { position: relative; height: 17px; margin: 1px 3px; }
 .load-ticks { position: absolute; inset: 3px 0 1px; border-bottom: 1px solid #647266; background: repeating-linear-gradient(to right,#637568 0 1px, transparent 1px 5%) left bottom / 100% 5px no-repeat; }
-.load-gauge[data-limited="true"] .load-ticks::after { content: ''; position: absolute; inset: 0 0 0 25%; border-left: 2px solid #926921; background: repeating-linear-gradient(130deg,#bb9d5a33 0 2px,transparent 2px 5px); }
+.load-gauge[data-limited="true"] .load-ticks::after { content: ''; position: absolute; inset: 0 0 0 var(--stop-share, 25%); border-left: 2px solid #926921; background: repeating-linear-gradient(130deg,#bb9d5a33 0 2px,transparent 2px 5px); }
 .load-track input { position: absolute; inset: 0 -4px; width: calc(100% + 8px); height: 17px; margin: 0; background: transparent; appearance: none; cursor: ew-resize; }
 .load-track input::-webkit-slider-thumb { width: 8px; height: 14px; appearance: none; background: #344a40; clip-path: polygon(0 0,100% 0,100% 60%,50% 100%,0 60%); }
 .load-track input::-moz-range-thumb { width: 8px; height: 14px; background: #344a40; border: 0; }
@@ -461,3 +461,4 @@ dialog::backdrop { background: #172620a8; }
 @media (max-width: 550px) {
   #sound-label, .model-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
+.preset-control select { max-width: 15rem; }

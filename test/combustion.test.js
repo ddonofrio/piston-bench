@@ -4,6 +4,7 @@ import { calculateCycle, sampleCycle } from '../src/cycle.js';
 import { defaultSettings } from '../src/settings.js';
 import { flameBoundary, gasColor } from '../src/gas-view.js';
 import { Bench } from '../src/bench.js';
+import { TEST_PRESET_ID } from '../src/presets/index.js';
 
 const settings = defaultSettings();
 const cycle = (change = {}, spark = true, fuel = true, state = null, index = 0) =>
@@ -112,7 +113,7 @@ test('drawn front covers the requested chamber area in a near-TDC and an expande
 });
 
 test('the starter brings the shaft up to speed and inertia carries it after ignition cut', () => {
-  const bench = new Bench();
+  const bench = new Bench(TEST_PRESET_ID);
   bench.setContact(true);
   bench.engageStarter();
   function advance(seconds) { for (let i = 0; i < Math.round(seconds * 120); i++) bench.step(1 / 120); }
@@ -146,7 +147,7 @@ test('exhaust afterfire travels from header to tailpipe and produces an external
 });
 
 test('a free shaft sheds energy on compression, recovers part on expansion and dissipates real cycle work', () => {
-  const b = new Bench();
+  const b = new Bench(TEST_PRESET_ID);
   b.setContact(true);
   b.engageStarter();
   const run = t => { for (let i = 0; i < Math.round(t * 120); i++) b.step(1 / 120); };
@@ -178,7 +179,7 @@ test('a free shaft sheds energy on compression, recovers part on expansion and d
 
 test('coast-down on the free shaft responds to throttle and stored inertia without dynamometer assistance', () => {
   function coast(throttle, inertia) {
-    const b = new Bench();
+    const b = new Bench(TEST_PRESET_ID);
     b.set('inertia', inertia);
     b.setContact(true);
     b.engageStarter();

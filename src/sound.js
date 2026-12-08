@@ -83,11 +83,15 @@ export class EngineSound {
     } else if (continuous && playback > 0 && playback < 1) {
       const reached = (viewAngle - this.lastAngle + 720) % 720;
       for (let bin = Math.floor(this.lastAngle / 4) + 1; bin * 4 <= this.lastAngle + reached; bin++) {
-        const sample = bin <= 180 ? (this.lastCycle ?? cycle).samples[bin] : cycle.samples[bin - 180];
         const delay = (bin * 4 - this.lastAngle) / Math.max(1, reached) * (bench.time - this.lastSimTime) * playback;
-        for (const kind of soundEvents) {
-          const strength = sample[kind + 'Pulse'];
-          if (strength > 0.006) events.push({ kind, strength, delay, muffle: sample.blowdownMuffle, toneHz: sample.afterfireHz });
+        for (let k = 0; k < bench.cylinders; k++) {
+          const shifted = bin - Math.round(k * 180 / bench.cylinders);
+          const sample = shifted <= 180 && shifted >= 0 ? (this.lastCycle ?? cycle).samples[shifted]
+            : shifted > 180 ? cycle.samples[shifted - 180] : (this.lastCycle ?? cycle).samples[shifted + 180];
+          for (const kind of soundEvents) {
+            const strength = sample[kind + 'Pulse'];
+            if (strength > 0.006) events.push({ kind, strength, delay, muffle: sample.blowdownMuffle, toneHz: sample.afterfireHz });
+          }
         }
       }
     }
@@ -96,9 +100,13 @@ export class EngineSound {
     this.lastCycle = cycle;
     this.lastPlayback = playback;
     const exhaustOpensAt = 540 - bench.settings.exhaustOpen;
+    // Every cylinder blows down once per cycle, evenly spaced.
+    const cylinders = bench.cylinders;
+    const interval = 720 / cylinders;
     this.send({
       rpm: bench.rpm,
-      phase: ((viewAngle - exhaustOpensAt + 720) % 720) / 720,
+      cylinders,
+      phase: ((viewAngle - exhaustOpensAt + 720) % interval) / interval,
       playback, events, resetEvents: !continuous, starterSpeed: bench.settings.starterSpeed, bore: bench.settings.bore,
       knockHz: 1.841 * Math.sqrt(1.34 * 287 * cycle.peakTemp * 0.78) / (Math.PI * cycle.geometry.bore),
       starter: bench.cranking ? Math.min(1, bench.settings.starterTorque / 32) : 0,

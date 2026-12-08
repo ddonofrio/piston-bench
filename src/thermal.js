@@ -3,13 +3,14 @@
 export const ALUMINUM_SPECIFIC_HEAT = 900;
 
 export class ChamberMetal {
-  constructor(bore, blockMass, initial, state) {
+  // blockMass is this cylinder's share of the block; specificHeat in J/(kg·K).
+  constructor(bore, blockMass, initial, state, specificHeat = ALUMINUM_SPECIFIC_HEAT) {
     this.head = state?.head ?? initial;
     this.piston = state?.piston ?? initial;
     this.block = state?.block ?? initial;
     this.hotSpot = state?.hotSpot ?? this.head;
     this.deposit = state?.deposit ?? this.head;
-    this.blockCapacity = blockMass * ALUMINUM_SPECIFIC_HEAT;
+    this.blockCapacity = blockMass * specificHeat;
     this.areaScale = (bore / 0.072) ** 2;
   }
 

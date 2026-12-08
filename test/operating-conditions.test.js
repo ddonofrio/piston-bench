@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Bench } from '../src/bench.js';
+import { TEST_PRESET_ID } from '../src/presets/index.js';
 import { calculateCycle, sampleCycle } from '../src/cycle.js';
 import { defaultSettings } from '../src/settings.js';
 import { EngineAudioSignal } from '../src/audio-signal.js';
@@ -12,7 +13,7 @@ function advance(bench, seconds) {
 }
 
 test('compression slows a heavy flywheel on starting, and the standard assembly can be bump started', () => {
-  const b = new Bench();
+  const b = new Bench(TEST_PRESET_ID);
   b.set('inertia', 0.18);
   b.setContact(true);
   b.engageStarter();
@@ -41,12 +42,12 @@ test('compression slows a heavy flywheel on starting, and the standard assembly 
 });
 
 test('fuelled cranking wets the chamber, latches a no-start, and cleaning recovers without resetting controls', () => {
-  const dry = new Bench();
+  const dry = new Bench(TEST_PRESET_ID);
   dry.set('fuel', false);
   dry.engageStarter();
   advance(dry, 5);
   assert.equal(dry.physicalSample.plugFilm + dry.physicalSample.wallFilm, 0);
-  const b = new Bench();
+  const b = new Bench(TEST_PRESET_ID);
   b.engageStarter();
   advance(b, 0.7);
   const first = b.physicalSample;
@@ -78,7 +79,7 @@ test('fuelled cranking wets the chamber, latches a no-start, and cleaning recove
 });
 
 test('the default rpm limiter cuts fuel, can be removed and re-engages immediately above its setpoint', () => {
-  const b = new Bench();
+  const b = new Bench(TEST_PRESET_ID);
   assert.ok(b.settings.revLimiterEnabled && b.settings.dynoStop);
   b.set('revLimit', 3200);
   b.set('dynoMode', 'off');
@@ -108,7 +109,7 @@ test('the default rpm limiter cuts fuel, can be removed and re-engages immediate
 test('phasing the spark into either open valve produces a local, fuel-conserving port reaction', () => {
   const s = defaultSettings();
   for (const [advance, port, other] of [[245,'backfire','afterfire'],[-150,'afterfire','backfire']]) {
-    const b = new Bench();
+    const b = new Bench(TEST_PRESET_ID);
     b.set('advance', advance);
     b.setContact(true);
     b.engageStarter();
@@ -145,7 +146,7 @@ test('low octane promotes end-gas knock under load and does not start a cold mot
     assert.equal(cold.knockAt, null);
     assert.equal(cold.heat + cold.plumeBurned + cold.exhaustPortBurned, 0);
   }
-  const b = new Bench();
+  const b = new Bench(TEST_PRESET_ID);
   b.set('hotSpotTemp', 1040);
   b.engageStarter();
   advance(b, 2.8);
@@ -158,7 +159,7 @@ test('low octane promotes end-gas knock under load and does not start a cold mot
 });
 
 test('a warm low-octane engine runs on temporarily and the hot surface lights only part of the charge', () => {
-  const b = new Bench();
+  const b = new Bench(TEST_PRESET_ID);
   b.set('octane', 60);
   b.set('throttle', 85);
   b.setContact(true);
@@ -222,7 +223,7 @@ test('skirt impacts follow thrust reversal and weaken as thermal clearance close
 });
 
 test('separate thermal masses warm under load, cool at rest and respond to block mass without temperature jumps', () => {
-  const light = new Bench(), heavy = new Bench();
+  const light = new Bench(TEST_PRESET_ID), heavy = new Bench(TEST_PRESET_ID);
   for (const [b, mass] of [[light, 2], [heavy, 20]]) {
     b.set('blockMass', mass);
     b.set('coolantTemp', 95);
@@ -295,7 +296,7 @@ test('audio preserves the spacing and strength of physical impacts with silent g
 
 test('octane changes the frequency of unassisted firing on a hot coast-down', () => {
   function run(ron) {
-    const b = new Bench();
+    const b = new Bench(TEST_PRESET_ID);
     b.set('octane', ron);
     b.set('throttle', 85);
     b.set('coolantTemp', 145);
@@ -316,7 +317,7 @@ test('octane changes the frequency of unassisted firing on a hot coast-down', ()
 });
 
 test('extreme heat sustains intermittent shaft work without the key or starter until fuel is cut', () => {
-  const b = new Bench();
+  const b = new Bench(TEST_PRESET_ID);
   for (const [key, value] of Object.entries({
     compression: 14, octane: 60, throttle: 100, coolantTemp: 210, ambientTemp: 150, hotSpotTemp: 1100,
   })) b.set(key, value);
@@ -387,7 +388,7 @@ test('a viable hot kernel has a small, size-dependent chance of quenching', () =
 });
 
 function runAtTestSpeed() {
-  const b = new Bench();
+  const b = new Bench(TEST_PRESET_ID);
   b.set('dynoSpeed', 5000);
   b.set('throttle', 78);
   b.setContact(true);
@@ -467,7 +468,7 @@ test('sharp overrun pops with a small open intake; gentle lift and an emptied in
 });
 
 test('a very rich charge gives muffled exhaust pulses on actual firings, misses cycles and stalls', () => {
-  const b = new Bench();
+  const b = new Bench(TEST_PRESET_ID);
   b.setContact(true);
   b.engageStarter();
   advance(b, 1.3);
