@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Bench } from '../src/bench.js';
 import { calculateCycle, engineTrace, torqueAt } from '../src/cycle.js';
+import { interpolate } from '../src/ignition.js';
 import { getPreset, presets, presetSettings, TEST_PRESET_ID } from '../src/presets/index.js';
 import { settingSpecs } from '../src/settings.js';
 
@@ -55,6 +56,8 @@ test('the Chevette cranks, catches and produces its rated torque and power at fu
   bench.releaseStarter();
   advance(bench, 2);
   assert.equal(bench.status, 'Running');
+  // Rated figures are for a warm engine with the choke open.
+  bench.set('autoChoke', false);
   bench.set('dynoStop', false);
   bench.set('dynoLimit', 250);
   bench.set('throttle', 100);
@@ -83,4 +86,64 @@ test('changing preset restores that engine and its dynamometer capacity', () => 
   bench.set('dynoStop', false);
   bench.set('dynoMode', 'hold');
   assert.equal(bench.dynoDemand, 250);
+});
+
+test('the distributor adds centrifugal advance by speed and ported vacuum advance at part throttle', () => {
+  assert.equal(interpolate([[1000, 0], [2000, 10]], 500), 0);
+  assert.equal(interpolate([[1000, 0], [2000, 10]], 1500), 5);
+  assert.equal(interpolate([[1000, 0], [2000, 10]], 9000), 10);
+  const bench = new Bench(CHEVETTE);
+  bench.setContact(true);
+  bench.engageStarter();
+  advance(bench, 1.5);
+  bench.releaseStarter();
+  bench.set('autoChoke', false);
+  bench.set('throttle', 38);
+  advance(bench, 3);
+  const cruise = bench.readings();
+  assert.ok(cruise.vacuumAdvance > 4, `vacuum advance ${cruise.vacuumAdvance}`);
+  assert.ok(cruise.sparkAdvance > bench.settings.advance + cruise.vacuumAdvance);
+  bench.set('throttle', 100);
+  advance(bench, 3);
+  const full = bench.readings();
+  assert.ok(full.vacuumAdvance < 1, 'no vacuum advance at full throttle');
+  bench.set('advanceCurve', false);
+  assert.equal(bench.sparkAdvance, bench.settings.advance);
+  bench.evaluate(true);
+  assert.equal(bench.cycle.sparkAt, 360 - bench.settings.advance);
+});
+
+function coldStart(autoChoke) {
+  const bench = new Bench(CHEVETTE);
+  // A cold soak: air, coolant, metal, plug and choke coil all at -10 °C.
+  Object.assign(bench.settings, { ambientTemp: -10, coolantTemp: -10, autoChoke, dynoMode: 'off', throttle: 0, idleBypass: 30 });
+  const metal = bench.cycleStart.metal;
+  metal.head = metal.piston = metal.block = -10;
+  bench.cycleStart.film.tipTemp = bench.autoChoke.coil = -10;
+  bench.evaluate(true);
+  bench.setContact(true);
+  bench.engageStarter();
+  let started = null;
+  for (let i = 0; i < 120 * 8; i++) {
+    bench.step(1 / 120);
+    if (started === null && bench.status === 'Running') started = i / 120;
+    if (bench.starterHeld && (started !== null || i > 120 * 3)) bench.releaseStarter();
+  }
+  return { started, running: bench.status === 'Running', choke: bench.chokeClosure };
+}
+
+test('at -10 °C the automatic choke starts the Chevette and keeps it running; without it the engine stalls', () => {
+  const choked = coldStart(true);
+  const unchoked = coldStart(false);
+  assert.ok(choked.started !== null && choked.started < 1.2, `choked start at ${choked.started}`);
+  assert.ok(choked.running);
+  assert.ok(choked.choke > 0.3 && choked.choke <= 0.55, 'vacuum break holds the plate partly open');
+  assert.equal(unchoked.running, false);
+});
+
+test('engines without distributor or choke data feed the cycle their settings unchanged', () => {
+  const bench = new Bench(TEST_PRESET_ID);
+  assert.equal(bench.cycleSettings(), bench.settings);
+  assert.equal(bench.chokeClosure, 0);
+  assert.equal(bench.distributorAdvance, 0);
 });

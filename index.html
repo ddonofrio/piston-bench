@@ -113,8 +113,10 @@
               <label class="switch-control"><input type="checkbox" data-toggle="ignition"><i aria-hidden="true"></i><span>Ignition</span></label>
               <label class="switch-control"><input type="checkbox" data-toggle="fuel"><i aria-hidden="true"></i><span>Fuel metering</span></label>
               <label class="switch-control" title="Cut fuel at the selected engine speed"><input type="checkbox" data-toggle="revLimiterEnabled" checked><i aria-hidden="true"></i><span>Rev limiter</span></label>
+              <label class="switch-control" data-needs="advance" title="Add the distributor's centrifugal and vacuum advance to the static timing"><input type="checkbox" data-toggle="advanceCurve" checked><i aria-hidden="true"></i><span>Advance curve</span></label>
+              <label class="switch-control" data-needs="choke" title="Let the bimetal coil set the choke plate"><input type="checkbox" data-toggle="autoChoke" checked><i aria-hidden="true"></i><span>Auto choke</span></label>
             </div>
-            <div class="knob-grid five">
+            <div class="knob-grid five" id="fuel-knobs">
               <div data-control="throttle" data-short-label="Throttle"></div>
               <div data-control="lambda" data-short-label="Lambda"></div>
               <div class="setting afr-setting">
@@ -126,11 +128,12 @@
               </div>
               <div data-control="octane"></div>
               <div data-control="idleBypass" data-short-label="Idle bypass"></div>
+              <div data-control="choke" data-short-label="Choke" data-needs="choke"></div>
             </div>
             <div class="spark-timing">
               <div data-control="advance"></div>
               <div class="timing-scale">
-                <label for="timing-slider"><output id="timing-position">22° BTDC</output><span>Green band · 5–35° BTDC</span></label>
+                <label for="timing-slider"><output id="timing-position">22° BTDC</output><output id="timing-total" data-needs="advance"></output><span>Green band · 5–35° BTDC</span></label>
                 <input id="timing-slider" type="range" min="-360" max="360" step="1" value="22" aria-label="Spark timing relative to compression top dead center" aria-describedby="timing-reference">
                 <div class="timing-ends"><span>−360° retard</span><span>TDC</span><span>+360° advance</span></div>
                 <small class="sr-only" id="timing-reference">The green reference band spans 5 to 35 degrees before top dead center on the compression stroke. You can set the spark anywhere in the four-stroke cycle.</small>

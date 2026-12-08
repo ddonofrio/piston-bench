@@ -62,6 +62,12 @@ const operatingGroups = {
     ['reactedPercent', 'Trapped fuel burned per cycle', '%', 1],
     ['rodLength', 'Connecting rod length', 'mm', 1],
     ['overlap', 'Valve overlap', '°CA', 0],
+    ['sparkAdvance', 'Total spark advance', '° BTDC', 1],
+    ['distributorAdvance', 'Distributor advance added to static timing', '°CA', 1],
+    ['vacuumAdvance', 'Vacuum advance', '°CA', 1],
+    ['vacuumSignal', 'Vacuum advance signal', 'kPa', 1],
+    ['chokeClosure', 'Choke plate closure', '%', 0],
+    ['chokeCoilTemperature', 'Choke bimetal coil temperature', '°C', 0],
     ['knockIntegral', 'End-gas autoignition integral', '', 2],
     ['knockCount', 'Knock events', '', 0],
     ['preignitionCount', 'Autoignition events without spark', '', 0],
@@ -422,6 +428,10 @@ function showPreset() {
   byId('engine-preset').value = preset.id;
   const order = preset.engine.firingOrder.length > 1 ? ` · firing order ${preset.engine.firingOrder.join('-')}` : '';
   showValue(byId('preset-summary'), preset.summary + order);
+  for (const element of document.querySelectorAll('[data-needs]')) {
+    element.hidden = element.dataset.needs === 'choke' ? !bench.hasChoke : !bench.hasAdvanceCurve;
+  }
+  byId('fuel-knobs').className = `knob-grid ${bench.hasChoke ? 'six' : 'five'}`;
   const cylinders = bench.cylinders;
   const layout = cylinders === 1 ? 'Single cylinder' : `${cylinders} cylinders`;
   showValue(byId('engine-description'), `${layout} · Four-stroke gasoline · `);
@@ -543,6 +553,9 @@ function showReadings(values, sample) {
   service.dataset.fouled = String(values.plugFouled);
   service.style.setProperty('--wet-level', values.plugWetness.toFixed(1) + '%');
   service.title = plugState + ' · ' + values.plugWetness.toFixed(0) + '% wetting · Chamber fuel film ' + values.wallFilmMass.toFixed(2) + ' mg';
+  if (bench.hasAdvanceCurve) {
+    showValue(byId('timing-total'), bench.settings.advanceCurve ? `total ${values.sparkAdvance.toFixed(0)}°` : 'curve off');
+  }
   showValue(byId('brake-command'), values.dynoDemand.toFixed(1) + ' N·m');
   byId('load-demand').value = String(values.dynoDemand);
   byId('load-demand').setAttribute('aria-valuetext', values.dynoDemand.toFixed(1) + ' N·m');

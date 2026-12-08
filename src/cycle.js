@@ -208,7 +208,9 @@ export function calculateCycle(settings, rpm, ignition, fuel, initialState = nul
   const referenceAirMass = ambient * geometry.swept / (GAS_CONSTANT * inletTemp);
   const exhaustPressure = ambient + settings.backPressure * 1000;
   const dt = ANGLE_STEP / (6 * Math.max(rpm, 180));
-  const meteringRatio = 1 / (STOICHIOMETRIC_AFR * settings.lambda);
+  // A carburetor choke enriches metering beyond the operator's mixture setting.
+  const meteredLambda = settings.lambda * (settings.chokeFactor ?? 1);
+  const meteringRatio = 1 / (STOICHIOMETRIC_AFR * meteredLambda);
   const fuelChanges = typeof fuel === 'boolean' ? [] : fuel.changes;
   const resumeIndex = replay?.index ?? 0;
   const prior = replay?.previous?.checkpoints?.[resumeIndex];
@@ -290,7 +292,7 @@ export function calculateCycle(settings, rpm, ignition, fuel, initialState = nul
     let burnedFuel = prior?.burnedFuel ?? 0;
     let newProducts = prior?.newProducts ?? 0;
     let admittedFuel = prior?.admittedFuel ?? 0;
-    const chargeAtIgnition = enabled => ignitionCharge(cylinder, rpm, chargeSpeed, variation, enabled, referenceAirMass, admittedFuel, settings.lambda);
+    const chargeAtIgnition = enabled => ignitionCharge(cylinder, rpm, chargeSpeed, variation, enabled, referenceAirMass, admittedFuel, meteredLambda);
     let netExhaust = prior?.netExhaust ?? 0;
     let exhaustTemperature = prior?.exhaustTemperature ?? 0;
     let blowdownSeen = prior?.blowdownSeen ?? false;

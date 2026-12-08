@@ -6,8 +6,8 @@
 // Sources disagree on the compression ratio of the federal 1.4 L engine; the
 // value below is the one given for the 1976 car. Every key in `estimated` has
 // no published figure and was chosen to be typical of a 1970s emissions-era
-// economy engine, then tuned so a full-throttle dynamometer sweep gives about
-// 98 N·m at 2,000–2,500 rpm and 40 kW at 5,500 rpm. The test suite keeps it there.
+// economy engine, then tuned so a warm full-throttle dynamometer sweep gives
+// about 97 N·m at 2,500 rpm and 39 kW at 5,500–6,000 rpm. The test suite keeps it there.
 export default {
   id: 'chevrolet-chevette-scooter-1976',
   name: 'Chevrolet Chevette Scooter (1976)',
@@ -18,6 +18,21 @@ export default {
     displacementCm3: 1398,
     ratedPowerKW: 39,
     ratedTorqueNm: 95,
+  },
+  // Distributor curves, crank degrees added to the static timing. Mechanical
+  // weights by engine speed (rpm); ported vacuum by kPa below ambient.
+  ignition: {
+    centrifugal: [[900, 0], [1400, 3], [2400, 10], [3400, 16], [4400, 20]],
+    vacuum: [[10, 0], [25, 8], [45, 14]],
+    vacuumPorted: true,
+    vacuumTimeConstant: 0.4,
+  },
+  // Automatic choke: bimetal coil on the block with an electric heater.
+  carburetor: {
+    choke: {
+      enrichment: 0.32, fastIdleThrottle: 16, closedBelowC: 5, openAboveC: 70,
+      heaterRiseC: 45, coilTimeS: 50, pullOff: 0.45,
+    },
   },
   dyno: { stopTorque: 120, fullTorque: 250 },
   gauges: { torque: 120, power: 50 },
@@ -48,7 +63,7 @@ export default {
     throttleDiameter: 31,
     throttle: 38,
     idleBypass: 0,
-    advance: 24,
+    advance: 10,
     octane: 91,
     backPressure: 8,
     revLimit: 6200,
@@ -65,6 +80,7 @@ export default {
     dynoTorque: 15,
     dynoLimit: 120,
   },
+  // Besides the keys below, both distributor curves and every choke value are estimated.
   estimated: [
     'rodRatio', 'intakeValveDiameter', 'exhaustValveDiameter', 'intakeLift', 'exhaustLift',
     'intakeOpen', 'intakeClose', 'exhaustOpen', 'exhaustClose', 'throttleDiameter', 'advance',

@@ -3,6 +3,8 @@ import { FuelFilm, PLUG_FOULING_MASS } from './fuel-film.js';
 import { LHV } from './gas.js';
 import { rotatingFriction } from './piston.js';
 import { ChamberMetal } from './thermal.js';
+import { AutoChoke, chokedIntake } from './choke.js';
+import { centrifugalAdvance, VacuumUnit } from './ignition.js';
 import { specFor } from './settings.js';
 import { DEFAULT_PRESET_ID, getPreset, presetSettings } from './presets/index.js';
 
@@ -30,6 +32,8 @@ export class Bench {
 
   reset() {
     this.settings = presetSettings(this.preset.id);
+    this.vacuumUnit = new VacuumUnit(this.preset.ignition);
+    this.autoChoke = new AutoChoke(this.preset.carburetor?.choke, this.settings.ambientTemp);
     this.rpm = 0;
     this.meanRpm = 0;
     this.angle = 68;
@@ -153,6 +157,31 @@ export class Bench {
     this.evaluate(false, true);
     this.settingsRevision++;
   }
+  get hasAdvanceCurve() { return Boolean(this.preset.ignition); }
+  get hasChoke() { return Boolean(this.preset.carburetor?.choke); }
+
+  // Distributor advance added to the static timing, in crank degrees.
+  get distributorAdvance() {
+    if (!this.hasAdvanceCurve || !this.settings.advanceCurve) return 0;
+    return centrifugalAdvance(this.preset.ignition, this.meanRpm) + this.vacuumUnit.degrees;
+  }
+
+  get sparkAdvance() { return this.settings.advance + this.distributorAdvance; }
+
+  get chokeClosure() {
+    if (!this.hasChoke) return 0;
+    if (!this.settings.autoChoke) return this.settings.choke / 100;
+    return this.autoChoke.closure(this.firing && this.rpm > 500);
+  }
+
+  // The settings the cylinder actually sees: the operator's controls after the
+  // distributor and the carburetor choke have acted on them.
+  cycleSettings() {
+    if (!this.hasAdvanceCurve && !this.hasChoke) return this.settings;
+    const s = this.settings;
+    return { ...s, advance: this.sparkAdvance, ...chokedIntake(this.preset.carburetor?.choke, this.chokeClosure, s.throttle) };
+  }
+
   get firing() {
     return this.rpm > 0 && this.rotation - this.lastFireRotation < 720;
   }
@@ -237,7 +266,7 @@ export class Bench {
     const replay = { previous, index: previous ? this.physicalIndex : 0, clean, leakTime: this.leakTime, soakTime: this.soakTime };
     this.leakTime = 0;
     this.soakTime = 0;
-    this.cycle = calculateCycle(this.settings, rpm, spark, this.fuelSchedule, this.cycleStart, this.cycleIndex, replay);
+    this.cycle = calculateCycle(this.cycleSettings(), rpm, spark, this.fuelSchedule, this.cycleStart, this.cycleIndex, replay);
     this.cycle.rollTrace = this.lastRollTrace;
     this.gasTrace = engineTrace(this.cycle, 'gasTorque');
     this.rubbingTrace = engineTrace(this.cycle, 'rubbingTorque');
@@ -274,6 +303,9 @@ export class Bench {
     if (this.dirty || speedChanged || this.leakTime >= 0.08 || this.soakTime >= 0.25 || this.fuelOn !== this.wasFuelOn || this.sparkOn !== this.wasSparkOn) this.evaluate();
 
     this.shaftWork += (this.cycle.work - this.shaftWork) * -Math.expm1(-dt / 0.12);
+    const vacuum = this.rpm > 0 ? this.settings.ambientPressure - this.cycle.map / 1000 : 0;
+    this.vacuumUnit.advance(dt, vacuum, this.settings.throttle);
+    this.autoChoke.advance(dt, this.physicalSample.blockTemp, this.contactOn);
     const oldRpm = this.rpm;
     const oldAngle = this.angle;
     const oldRoll = this.roll;
@@ -508,6 +540,10 @@ export class Bench {
       dynoTorque: this.dynoTorque,
       dynoPower: this.dynoTorque * angularSpeed / 1000,
       cylinders,
+      sparkAdvance: this.sparkAdvance, distributorAdvance: this.distributorAdvance,
+      vacuumAdvance: this.hasAdvanceCurve && this.settings.advanceCurve ? this.vacuumUnit.degrees : 0,
+      vacuumSignal: this.vacuumUnit.signal,
+      chokeClosure: 100 * this.chokeClosure, chokeCoilTemperature: this.hasChoke ? this.autoChoke.coil : null,
       starterTorque: this.starterTorque,
       indicatedTorque: moving ? this.engineWork / (4 * Math.PI) : 0,
       indicatedPower: moving ? this.engineWork * frequency / 1000 : 0,

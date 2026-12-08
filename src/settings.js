@@ -5,6 +5,7 @@ export const settingSpecs = {
   idleBypass: { label: 'Idle air bypass area', unit: 'mm²', min: 0, max: 8, step: 0.1, initial: 0 },
   lambda: { label: 'Mixture (lambda)', unit: 'λ', min: 0.65, max: 1.65, step: 0.01, initial: 1 },
   advance: { label: 'Spark timing', unit: '°', min: -360, max: 360, step: 1, initial: 22 },
+  choke: { label: 'Manual choke closure', unit: '%', min: 0, max: 100, step: 1, initial: 0 },
   octane: { label: 'Fuel octane', unit: 'RON', min: 60, max: 110, step: 1, initial: 95 },
   intakeLift: { label: 'Maximum lift', unit: 'mm', min: 0, max: 10, step: 0.1, initial: 7 },
   intakeOpen: { label: 'Intake valve opens', unit: '° BTDC', min: 0, max: 50, step: 1, initial: 12 },
@@ -47,6 +48,9 @@ export const DEFAULT_TOGGLES = {
   revLimiterEnabled: true,
   dynoMode: 'speed',
   dynoStop: true,
+  // Follow the preset's distributor curves and automatic choke, when it has them.
+  advanceCurve: true,
+  autoChoke: true,
   // Lumped block material, J/(kg·K). Aluminium by default; presets may use cast iron.
   blockSpecificHeat: 900,
 };

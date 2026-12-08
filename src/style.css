@@ -462,3 +462,5 @@ dialog::backdrop { background: #172620a8; }
   #sound-label, .model-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 .preset-control select { max-width: 15rem; }
+.knob-grid.six { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+#timing-total { margin-left: 6px; color: var(--muted); font-weight: 600; }

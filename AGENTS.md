@@ -18,7 +18,7 @@ src/cycle.js        one-cylinder, crank-angle-resolved four-stroke cycle (gas ex
 src/bench.js        shaft dynamics, dynamometer, starter, mounts; sums identical cylinders by firing interval
 src/presets/        engine presets (data only) and the preset registry
 src/settings.js     control specs and defaults
-src/*.js            sub-models: gas, exhaust, fuel film, piston, thermal, secondary combustion
+src/*.js            sub-models: gas, exhaust, fuel film, piston, thermal, secondary combustion, ignition, choke
 src/main.js         browser UI; src/sound.js, audio-*.js audio; graphics.js, *-view.js drawing
 test/               node:test suites
 ```
