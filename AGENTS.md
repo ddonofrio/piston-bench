@@ -14,8 +14,10 @@ Piston Bench is an engine simulator that will become the engine model of a car v
 ## Layout
 
 ```
-src/cycle.js        one-cylinder, crank-angle-resolved four-stroke cycle (gas exchange, combustion, heat)
-src/bench.js        shaft dynamics, dynamometer, starter, mounts; sums identical cylinders by firing interval
+src/cycle.js        one cylinder's crank-angle-resolved four-stroke cycle, in named stages
+src/bench.js        shaft dynamics, dynamometer, road mode, starter, mounts; drives cylinder 1
+src/cylinder.js     cylinders 2…N, each with its own cycle state, one firing interval apart
+src/vehicle.js      clutch, gearbox, final drive and road load for road mode
 src/presets/        engine presets (data only) and the preset registry
 src/settings.js     control specs and defaults
 src/*.js            sub-models: gas, exhaust, fuel film, piston, thermal, secondary combustion, ignition, choke
@@ -23,4 +25,4 @@ src/main.js         browser UI; src/sound.js, audio-*.js audio; graphics.js, *-v
 test/               node:test suites
 ```
 
-The simulation modules (`cycle.js`, `bench.js`, `presets/` and the sub-models) must stay free of DOM and Web Audio so they can run headless, in a worker or in the game.
+The simulation modules (`cycle.js`, `bench.js`, `cylinder.js`, `vehicle.js`, `presets/` and the sub-models) must stay free of DOM and Web Audio so they can run headless, in a worker or in the game.

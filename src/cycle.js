@@ -25,8 +25,8 @@ export function dimensions(settings) {
   const cylinders = Math.max(1, Math.round(settings.cylinders ?? 1));
   return {
     bore, stroke, area, swept, cylinders,
-    // Every cylinder is identical and fires at an even interval. The solver
-    // integrates one cylinder; whole-engine figures scale or phase-shift it.
+    // Cylinders fire at an even interval. Each call integrates one cylinder;
+    // the bench runs one per cylinder, each with its own state.
     totalSwept: swept * cylinders,
     firingInterval: 720 / cylinders,
     clearance: swept / (settings.compression - 1),
@@ -367,371 +367,411 @@ export function calculateCycle(settings, rpm, ignition, fuel, initialState = nul
         intakeGlow, exhaustGlow, cleanedFuel, blowbyFuel, newProducts };
     }
 
-    for (let index = prior ? resumeIndex + 1 : 0; index <= SAMPLE_COUNT; index += 1) {
-      const frame = frames[index];
-      const pistonShare = geometry.area / frame.surface;
-      const wallTemp = 273.15 + metal.piston * pistonShare + metal.head * (1 - pistonShare);
+    // Per-step quantities shared by the stages below.
+    let index, frame, pistonShare, wallTemp, fuelRatio, intakeFlow, exhaustFlow, intakeJet, fuelBurnStep,
+      heatStep, airTurnover, inletReaction, outletReaction, portJetBurned, afterfirePulse, knockPulse,
+      autoPulse, autoAttemptPulse, autoMissPulse, autoHeatJ, slapPulse, outletFlame, jetReaction,
+      blowdownPulse, blowdownMuffle, outletProducts, outletRaw, liveFlame, injectionRatio, intakeProducts,
+      intakeRaw, exhaustProducts, exhaustRaw, pressure;
+
+    // Compress or expand the trapped gas to the new volume, then pass air across the throttle and idle bypass into the plenum.
+    function admitAir() {
+      const adiabaticTemp = temp * (volume / frame.volume) ** (GAMMA - 1);
+      temp = adiabaticTemp;
+      volume = frame.volume;
+
+      const inletWall = inletTemp + 0.12 * (metal.head - settings.ambientTemp);
+      plenumTemp += (inletWall - plenumTemp) * -Math.expm1(-dt / 0.18);
+      let map = plenum.mass * GAS_CONSTANT * plenumTemp / plenumVolume;
+      const throttleLimit = (ambient - map) * plenumVolume / (GAMMA * GAS_CONSTANT * (ambient >= map ? inletTemp : plenumTemp));
+      const throttleMass = massFlow(throttleArea, ambient, inletTemp, map, plenumTemp) * dt;
+      const throughThrottle = clamp(throttleMass, Math.min(0, throttleLimit), Math.max(0, throttleLimit));
+      if (throughThrottle > 0) {
+        freshAir += throughThrottle;
+        plenumFreshAir += throughThrottle;
+        const energy = plenum.mass * CV * plenumTemp + throughThrottle * CP * inletTemp;
+        plenum.mass += throughThrottle;
+        plenum.air += throughThrottle;
+        plenumTemp = energy / (plenum.mass * CV);
+      } else {
+        const energy = plenum.mass * CV * plenumTemp + throughThrottle * CP * plenumTemp;
+        plenumFreshAir *= 1 + throughThrottle / plenum.mass;
+        plenum.remove(-throughThrottle);
+        plenumTemp = energy / (plenum.mass * CV);
+      }
+
+    }
+
+    // Flow through the intake valve: metered charge into the cylinder, or reversion that may carry a flame back to the plenum.
+    function exchangeIntake() {
+      const map = plenum.mass * GAS_CONSTANT * plenumTemp / plenumVolume;
+      pressure = cylinder.mass * GAS_CONSTANT * temp / volume;
+      const intakeTemp = map >= pressure ? plenumTemp : temp;
+      const intakeStiffness = GAMMA * GAS_CONSTANT * intakeTemp / volume;
+      const plenumStiffness = GAMMA * GAS_CONSTANT * intakeTemp / plenumVolume;
+      injectionRatio = fuelRatio * plenumFreshAir / plenum.mass;
+      const intakeLimit = (map - pressure) / (plenumStiffness + intakeStiffness * (map >= pressure ? 1 + injectionRatio : 1));
+      const intakeTransfer = massFlow(frame.intakeArea, map, plenumTemp, pressure, temp) * dt;
+      const intakeDelta = clamp(intakeTransfer, Math.max(-cylinder.mass * 0.65, Math.min(0, intakeLimit)), Math.min(plenum.mass * 0.8, Math.max(0, intakeLimit)));
+      if (intakeDelta > 0) {
+        const meteredFuel = intakeDelta * injectionRatio;
+        plenumFreshAir *= 1 - intakeDelta / plenum.mass;
+        const charge = intakeDelta + meteredFuel;
+        const liquid = film.deposit(meteredFuel, wallTemp - 273.15, settings.ambientTemp, rpm, settings.lambda, plugExposure);
+        const vaporFuel = meteredFuel - liquid;
+        const energy = cylinder.mass * CV * temp + (charge - liquid) * CP * plenumTemp;
+        const intakeEnergy = plenum.mass * CV * plenumTemp - intakeDelta * CP * plenumTemp;
+        intakeProducts = plenum.productFraction * intakeDelta / charge;
+        intakeRaw = (plenum.fuelFraction * intakeDelta + meteredFuel) / charge;
+        intakeFuelNet += intakeRaw * charge;
+        intakeMass += intakeDelta * plenum.air / plenum.mass;
+        plenum.transferTo(cylinder, intakeDelta);
+        cylinder.mass += vaporFuel;
+        cylinder.fuel += vaporFuel;
+        airTurnover = intakeDelta / cylinder.mass;
+        admittedFuel += meteredFuel;
+        intakeJet = intakeDelta * GAS_CONSTANT * plenumTemp / (dt * frame.intakeArea * map);
+        plenumTemp = intakeEnergy / (plenum.mass * CV);
+        const bulkSpeed = 0.38 * intakeJet * frame.intakeArea / intakeSeatArea;
+        chargeSpeed += (bulkSpeed - chargeSpeed) * charge / cylinder.mass;
+        temp = energy / (cylinder.mass * CV);
+        intakeFlow = charge / dt;
+      } else if (intakeDelta < 0) {
+        const fraction = -intakeDelta / cylinder.mass;
+        intakeMass += intakeDelta * cylinder.air / cylinder.mass;
+        newProducts *= 1 - fraction;
+        const returning = new GasCharge();
+        cylinder.transferTo(returning, -intakeDelta);
+        inletReaction = burnIntakeBackflow(returning, dt, liveFlame && temp > 650);
+        intakeRaw = returning.fuelFraction;
+        intakeProducts = returning.productFraction;
+        intakeFuelNet += intakeDelta * intakeRaw;
+        intakePortBurned += inletReaction;
+        const intakeEnergy = plenum.mass * CV * plenumTemp + returning.mass * CP * temp + 0.8 * LHV * inletReaction;
+        plenum.addFrom(returning, returning.mass);
+        plenumTemp = intakeEnergy / (plenum.mass * CV);
+        temp *= (1 - GAMMA * fraction) / (1 - fraction);
+        intakeFlow = intakeDelta / dt;
+      }
+
+    }
+
+    // Flow through the exhaust valve, the runner and tailpipe reactions, the afterfire pressure pulse and port travel.
+    function exchangeExhaust() {
+      pressure = cylinder.mass * GAS_CONSTANT * temp / volume;
+      const portPressure = exhaustPressure + exhaustPulse.pipe;
+      const outgoingTemp = pressure >= portPressure ? temp : header.temp;
+      const exhaustStiffness = GAMMA * GAS_CONSTANT * outgoingTemp / volume;
+      const exhaustLimit = (pressure - portPressure) / exhaustStiffness;
+      const exhaustTransfer = massFlow(frame.exhaustArea, pressure, temp, portPressure, header.temp) * dt;
+      const exhaustDelta = clamp(exhaustTransfer, Math.min(0, exhaustLimit), Math.min(cylinder.mass * 0.65, Math.max(0, exhaustLimit)));
+      if (exhaustDelta > 0) {
+        if (!blowdownSeen && heat > 0 && burn?.fuel > 0 && frame.angle >= 540 - settings.exhaustOpen && exhaustDelta > 0.0015 * cylinder.mass) {
+          blowdownSeen = true;
+          // Both the pressure release and expulsion of a hot burned charge
+          // excite the same exhaust. Weak firings have a softer attack.
+          const pressureImpulse = Math.sqrt(clamp((pressure / portPressure - 1) / 2, 0, 1));
+          const thermalImpulse = smoothstep(310, 580, temp);
+          // A low-load cylinder may start discharging only as the piston
+          // rises. The expelled hot gas still excites the exhaust resonance.
+          const acousticEnergy = heat * (0.30 + 0.42 * pressureImpulse + 0.28 * thermalImpulse);
+          blowdownPulse = Math.min(1, (acousticEnergy / 620) ** 0.38);
+          const reacted = clamp(burnedFuel / burn.fuel, 0, 1);
+          blowdownMuffle = (1 - smoothstep(0.73, 0.95, burn.lambda)) * (1 - 0.46 * reacted);
+        }
+        exhaustRaw = cylinder.fuelFraction;
+        exhaustProducts = cylinder.productFraction;
+        const fraction = exhaustDelta / cylinder.mass;
+        const flameAtValve = liveFlame && burnedFuel > 0 && temp > 650 && cylinder.fuel > 1e-10;
+        // A hot blowdown pulse can ignite a rich previous discharge as the
+        // two mix. Reactivity travels and decays with the gases in the pipe.
+        const hotProducts = burnedFuel > 0 ? cylinder.productFraction * smoothstep(995, 1390, temp) : 0;
+        const activity = flameAtValve ? 1 : hotProducts;
+        let stream = cylinder;
+        let streamTemp = temp;
+        if (flameAtValve) {
+          stream = new GasCharge();
+          stream.addFrom(cylinder, exhaustDelta);
+          const velocity = exhaustDelta * GAS_CONSTANT * temp / (dt * frame.exhaustArea * pressure);
+          const residence = geometry.exhaustDiameter / Math.max(3, velocity);
+          const flameFraction = 1 - burnFraction(frame.angle - ANGLE_STEP / 2, flame.start, flame.duration);
+          portJetBurned = burnExhaustJet(stream, residence, flameFraction);
+          streamTemp += 0.8 * LHV * portJetBurned / (CP * exhaustDelta);
+        }
+        const front = header.exchange(stream, exhaustDelta, streamTemp, activity);
+        const out = tail.exchange(front.gas, exhaustDelta, front.temp, front.kernels);
+        exhausted.addFrom(out.gas, exhaustDelta);
+        exhaustTemperature += exhaustDelta * out.temp;
+        outletRaw = out.gas.fuelFraction;
+        outletProducts = out.gas.productFraction;
+        const outletSpeed = exhaustDelta / dt * GAS_CONSTANT * out.temp / (exhaustPressure * outletArea);
+        jetReaction = burnOutletJet(out, ambientAir, outletSpeed, geometry.exhaustDiameter);
+        plumeBurned += jetReaction;
+        outletFlame = Math.min(1, jetReaction * LHV / (dt * 2000));
+        newProducts *= 1 - fraction;
+        cylinder.remove(exhaustDelta);
+        temp *= (1 - GAMMA * fraction) / (1 - fraction);
+      } else if (exhaustDelta < 0) {
+        const amount = -exhaustDelta;
+        const back = tail.exchange(ambientAir, amount, inletTemp, 0);
+        const intoCylinder = header.exchange(back.gas, amount, back.temp, back.kernels);
+        const energy = cylinder.mass * CV * temp + amount * CP * intoCylinder.temp;
+        cylinder.addFrom(intoCylinder.gas, amount);
+        exhaustRaw = intoCylinder.gas.fuelFraction;
+        exhaustProducts = intoCylinder.gas.productFraction;
+        temp = energy / (cylinder.mass * CV);
+      }
+      outletReaction = portJetBurned + header.react(dt) + tail.react(dt);
+      header.light = Math.max(header.light, Math.min(1, portJetBurned * LHV / (dt * 4000)));
+      exhaustPortBurned += outletReaction;
+      const inletOnset = intakeGlow < 0.07;
+      intakeGlow = Math.max(intakeGlow * Math.exp(-dt / 0.007), clamp(inletReaction * LHV / 1.7, 0, 1));
+      exhaustGlow = Math.max(exhaustGlow * Math.exp(-dt / 0.012), header.light, tail.light, outletFlame);
+      if (!inletOnset || intakeGlow < 0.07) inletReaction = 0;
+      afterfirePulse = exhaustPulse.advance(dt, outletReaction, jetReaction, geometry.swept, outletArea,
+        geometry.exhaustDiameter, 0.42 * header.temp + 0.58 * tail.temp, tail.temp);
+      netExhaust += exhaustDelta;
+      exhaustFlow = exhaustDelta / dt;
+      intakeTravel += intakeFlow * dt / intakePortMass;
+      const exhaustPortMass = exhaustPressure / (GAS_CONSTANT * header.temp) * Math.PI * geometry.exhaustDiameter ** 2 / 4 * geometry.bore;
+      exhaustTravel += exhaustDelta / exhaustPortMass;
+      chargeSpeed *= Math.exp(-dt * (14 + 0.002 * rpm));
+
+    }
+
+    // Spark, end-gas knock and sparkless thermal ignition.
+    function igniteCharge() {
+      pressure = cylinder.mass * GAS_CONSTANT * temp / volume;
+      const start = frame.angle - ANGLE_STEP;
+      let lightAt = null;
+      if (!sparkSeen && frame.angle > sparkAt && start <= sparkAt) {
+        sparkSeen = true;
+        effectiveSpark = film.canSpark(ignition, variation);
+        if (!burn?.target) {
+          airAtSpark = cylinder.air;
+          burn = chargeAtIgnition(effectiveSpark);
+          if (burn.target > 0) lightAt = sparkAt;
+        }
+      }
+      // The end-gas integral predicts knock only while a propagating flame
+      // compresses an appreciable remaining charge. Sparkless ignition has
+      // separate hot-surface and exceptional hot-compression induction paths.
+      if (frame.angle > 180 + settings.intakeClose && frame.angle < 540 - settings.exhaustOpen &&
+          pressure > 1.8e5 && knockAt === null && (!flame || liveFlame) && canPropagate(cylinder)) {
+        const endTemp = liveFlame ? wallTemp + (flame.refTemp * (pressure / flame.refPressure) ** ((GAMMA - 1) / GAMMA) -
+          wallTemp) * Math.exp(-(frame.angle - flame.start) / (6 * Math.max(rpm, 180) * 0.020)) : temp;
+        induction += dt / ignitionDelay(settings.octane, pressure, endTemp);
+        if (liveFlame && burnedFuel > 0 && induction >= 1 + 0.20 * variation) {
+          const residual = 1 - burnFraction(start, flame.start, flame.duration);
+          if (residual > 0.08 && endTemp > 700) {
+            const share = clamp(0.10 + 0.42 * residual * smoothstep(680, 1020, endTemp), 0.10, 0.52);
+            knockAt = start;
+            knockBurn = { start, duration: Math.max(4, 6 * rpm * 0.00055), target: flame.target * residual * share };
+            flame = { ...flame, target: flame.target * (1 - share) };
+            const pressureRise = (GAMMA - 1) * 0.8 * LHV * knockBurn.target / volume;
+            knockPulse = Math.min(1, 0.24 * pressureRise / 2.5e5);
+          }
+        } else if (!flame && lightAt === null && autoFailureProbability === null) {
+          const surface = Math.max(film.tipTemp, metal.hotSpot, metal.deposit);
+          const fresh = 1 - cylinder.productFraction;
+          const wetting = 1 - 0.75 * film.wetness;
+          const exposure = fresh ** 2 * wetting * smoothstep(2.5e5, 12e5, pressure);
+          const gradient = Math.max(0, surface + 273.15 - temp);
+          const boundaryTemp = temp + 0.45 * gradient;
+          const boundaryRate = smoothstep(405, 665, surface) * smoothstep(600, 745, boundaryTemp) /
+            (0.0009 + ignitionDelay(settings.octane, pressure, boundaryTemp));
+          const incandescentRate = smoothstep(900, 1040, surface) * smoothstep(450, 680, temp) / 0.0025;
+          const hotCoverage = smoothstep(830, 1030, surface) * smoothstep(590, 795, temp);
+          const contact = kernelContact + (1 - kernelContact) * hotCoverage;
+          hotDwell += dt * exposure * contact * Math.max(boundaryRate, incandescentRate);
+          compressionDwell += dt * exposure * contact * smoothstep(655, 845, temp) *
+            smoothstep(85, 155, metal.head) / (0.002 + ignitionDelay(settings.octane, pressure, temp));
+          // Heat exchange depends on time and temperature difference at the
+          // patch. Both a miss and a firing charge can cool the surface.
+          const surfaceHeat = 0.040 * contact * exposure * dt * gradient;
+          if (surface === metal.deposit) metal.deposit -= surfaceHeat / 0.035;
+          else if (surface === metal.hotSpot) metal.hotSpot -= surfaceHeat / 0.16;
+          else film.tipTemp -= surfaceHeat / 0.20;
+          temp += surfaceHeat / (CV * cylinder.mass);
+          const required = 0.16 + 1.40 * kernelVariation ** 1.4;
+          if (Math.max(hotDwell, compressionDwell) >= required) {
+            const charge = chargeAtIgnition(true);
+            if (charge.target > 0) {
+              autoFailureProbability = kernelQuenchProbability(pressure, boundaryTemp, charge.lambda,
+                cylinder.productFraction, film.wetness, (settings.kernelRadius ?? 0.9) / 1000);
+              autoAttemptPulse = 1;
+              autoMissPulse = Number((cycleVariation(cycleNumber + 104729) + 1) / 2 < autoFailureProbability);
+            }
+            if (autoAttemptPulse && !autoMissPulse) {
+              const mixing = 0.82 + 0.18 * smoothstep(0, 9, chargeSpeed);
+              const survival = (0.27 + 0.47 * smoothstep(680, 1030, boundaryTemp)) *
+                (0.86 + 0.14 * variation) * fresh * wetting * mixing;
+              burn = { ...charge, target: charge.target * survival, quality: charge.quality * survival,
+                duration: charge.duration * (1.14 + 0.62 * (1 - survival)) };
+              airAtSpark = cylinder.air;
+              autoAt = lightAt = start;
+              induction = 0;
+            }
+          }
+        }
+      }
+      if (lightAt !== null) flame = { ...burn, start: lightAt, refPressure: pressure, refTemp: temp, thermal: autoAt === lightAt };
+    }
+
+    // Heat release from the propagating flame and any knocking end gas.
+    function burnCharge() {
+      const start = frame.angle - ANGLE_STEP;
+      if (flame && (start < flame.start + flame.duration || (knockBurn && start < knockBurn.start + knockBurn.duration))) {
+        const increment = burnFraction(frame.angle, flame.start, flame.duration) -
+          burnFraction(start, flame.start, flame.duration);
+        const abrupt = knockBurn ? knockBurn.target * (burnFraction(frame.angle, knockBurn.start, knockBurn.duration) -
+          burnFraction(start, knockBurn.start, knockBurn.duration)) : 0;
+        fuelBurnStep = cylinder.burn(flame.target * increment + abrupt, flame.airPerFuel, flame.coShare);
+        burnedFuel += fuelBurnStep;
+        newProducts += fuelBurnStep * (1 + flame.airPerFuel);
+        const chemicalHeat = LHV * fuelBurnStep * (1 - 0.44 * flame.coShare);
+        if (flame.thermal) {
+          autoHeatJ = chemicalHeat;
+          if (autoAttemptPulse) {
+            const referencePower = ambient * geometry.swept * Math.max(rpm, 180) / 120;
+            autoPulse = autoHeatJ / (autoHeatJ + referencePower * dt);
+          }
+        }
+        heatStep = 0.8 * chemicalHeat;
+        heat += heatStep;
+        temp += heatStep / (cylinder.mass * CV);
+      }
+    }
+
+    // Fuel film, wall heat transfer, metal temperatures, ring blow-by and skirt motion.
+    function exchangeHeat() {
+      const vapor = film.evaporate(dt, wallTemp - 273.15, airTurnover, burn?.fuel ? fuelBurnStep / burn.fuel : 0, heatStep);
+      cylinder.fuel += vapor;
+      cylinder.mass += vapor;
+      temp += (wallTemp - temp) * vapor / cylinder.mass;
+      const wallCoefficient = 62 + 0.009 * rpm + 29 * Math.sqrt(pressure / ambient);
+      const exchange = cylinder.mass * CV * -Math.expm1(-wallCoefficient * frame.surface * dt / (cylinder.mass * CV));
+      const pistonHeat = exchange * pistonShare * (temp - metal.piston - 273.15);
+      const headHeat = exchange * (1 - pistonShare) * (temp - metal.head - 273.15);
+      temp -= (pistonHeat + headHeat) / (cylinder.mass * CV);
+      // Of the chemical heat, 80% entered the gas. Direct flame-wall loss
+      // supplies a further 12% to the metal. Evaporating the film draws latent heat.
+      const direct = 0.15 * heatStep - 340000 * vapor;
+      metal.advance(dt, coolant, headHeat + 0.58 * direct, pistonHeat + 0.42 * direct);
+      metal.heatSpot(dt, settings.hotSpotTemp, heatStep, temp);
+      const leak = ringLeakage(cylinder, volume, temp, ambient, ringArea, dt);
+      blowbyFuel += leak.fuel;
+      newProducts *= 1 - leak.fraction;
+      temp = leak.temp;
+      const netGasForce = (cylinder.mass * GAS_CONSTANT * temp / volume - ambient) * geometry.area;
+      slapPulse = skirt.advance(dt, frame, netGasForce, rpm, metal, settings.skirtClearance ?? 65);
+      mapSum += plenum.mass * GAS_CONSTANT * plenumTemp / plenumVolume;
+    }
+
+    // Integrate cycle work and record the crank-angle sample and, for replays, a checkpoint.
+    function recordSample() {
+      const pressure = cylinder.mass * GAS_CONSTANT * temp / volume;
+      const gasTorque = (pressure - ambient) * frame.volumeDerivative;
+      const rubbingTorque = pistonFriction(geometry, frame, pressure - ambient, skirt.force);
+      if (index > 0) {
+        // Integrate the same phase-resolved torque trace the shaft actually
+        // follows. Absolute cylinder work also includes crankcase displacement.
+        const previous = samples.at(-1);
+        const shaftWork = 0.5 * (previous.gasTorque + gasTorque) * ANGLE_STEP * RADIANS;
+        const gasWork = shaftWork + ambient * (volume - previous.volume);
+        work += shaftWork;
+        if (frame.angle <= 180 || frame.angle > 540) pumpWork += shaftWork;
+        else if (frame.angle <= 360) compressionWork -= gasWork;
+        else expansionWork += gasWork;
+        rubbingWork += 0.5 * (previous.rubbingTorque + rubbingTorque) * ANGLE_STEP * RADIANS;
+      }
+      peakTemp = Math.max(peakTemp, temp);
+      peakPressure = Math.max(peakPressure, pressure);
+      const products = cylinder.productFraction;
+      // The unburned zone follows its isentrope during flame travel at common pressure.
+      let hotVolume = products;
+      if (flame && newProducts > 0 && frame.angle < 540 - settings.exhaustOpen) {
+        const unburnedTemp = flame.refTemp * (pressure / flame.refPressure) ** ((GAMMA - 1) / GAMMA);
+        hotVolume = clamp(1 - (1 - products) * unburnedTemp / temp, products, 1);
+      }
+      samples.push({
+        angle: frame.angle, pressure, temp, volume, gasTorque, rubbingTorque,
+        intakeFlow, exhaustFlow, intakeJet, chargeSpeed,
+        position: frame.position, intake: frame.intake, exhaust: frame.exhaust,
+        mass: cylinder.mass, rawFuel: cylinder.fuel, burnedFuel, products, hotVolume,
+        wallFilm: film.wall, plugFilm: film.plug, plugFouled: Number(film.fouled), tipTemp: film.tipTemp,
+        pistonTemp: metal.piston, headTemp: metal.head, blockTemp: metal.block,
+        intakeGlow, exhaustGlow, headerGlow: header.light, tailGlow: tail.light, outletFlame, blowdownPulse, blowdownMuffle,
+        runnerTemp: header.temp, outletTemp: tail.temp, pipeWallTemp: header.wall, hotSpotTemp: metal.hotSpot, depositTemp: metal.deposit, plenumTemp,
+        induction, knockPulse, autoPulse, autoAttemptPulse, autoMissPulse, autoFailureProbability: autoFailureProbability ?? 0,
+        autoHeatJ, autoPowerKW: autoHeatJ / (dt * 1000), thermalOrigin: Number(Boolean(flame?.thermal)),
+        exhaustPressurePa: exhaustPulse.pressure, exhaustFuelMg: (header.gas.fuel + tail.gas.fuel) * 1e6, afterfireHz: exhaustPulse.resonance,
+        skirtOffset: skirt.offset, skirtClearance: skirt.clearance, sideForce: skirt.force, skirtSide: skirt.side, skirtImpact: skirt.impact, slapPulse,
+        backfirePulse: Math.min(1, inletReaction * LHV / 1.7), afterfirePulse,
+        newHotVolume: products > 1e-9 ? hotVolume * clamp(newProducts / (products * cylinder.mass), 0, 1) : 0,
+        fuelFraction: cylinder.fuelFraction, intakeProducts, intakeRaw, exhaustProducts, exhaustRaw,
+        intakeTravel, exhaustTravel, headerProducts: header.gas.productFraction, headerRaw: header.gas.fuelFraction,
+        runnerProducts: outletProducts, runnerRaw: outletRaw,
+        burned: burn?.fuel > 0 ? burnedFuel / burn.fuel : 0, burnRate: fuelBurnStep / ANGLE_STEP,
+      });
+      if (replay) {
+        checkpoints.push({
+          cylinder: cylinder.copy(), plenum: plenum.copy(), plenumFreshAir, header: header.copy(), tail: tail.copy(), exhaustPulse: { ...exhaustPulse }, exhausted: exhausted.copy(),
+          film: { ...film }, metal: { ...metal }, skirt: { ...skirt }, temp, plenumTemp, chargeSpeed, intakeGlow, exhaustGlow,
+          startFuel, cleanedFuel, blowbyFuel, intakeFuelNet, intakePortBurned, exhaustPortBurned, plumeBurned,
+          work, pumpWork, compressionWork, expansionWork, rubbingWork, heat, airAtSpark, burn, flame, effectiveSpark, sparkSeen, sparkAt, burnedFuel, newProducts,
+          induction, hotDwell, compressionDwell, knockAt, knockBurn, autoAt, autoFailureProbability,
+          admittedFuel, netExhaust, exhaustTemperature, blowdownSeen, peakTemp, peakPressure, mapSum, intakeMass, freshAir, intakeTravel, exhaustTravel,
+        });
+      }
+    }
+
+    for (index = prior ? resumeIndex + 1 : 0; index <= SAMPLE_COUNT; index += 1) {
+      frame = frames[index];
+      pistonShare = geometry.area / frame.surface;
+      wallTemp = 273.15 + metal.piston * pistonShare + metal.head * (1 - pistonShare);
       while (changeIndex < fuelChanges.length && frame.angle - ANGLE_STEP / 2 >= fuelChanges[changeIndex].angle) {
         metering = fuelChanges[changeIndex++].on;
       }
-      const fuelRatio = metering ? meteringRatio : 0;
-      let intakeFlow = 0;
-      let exhaustFlow = 0;
-      let intakeJet = 0;
-      let fuelBurnStep = 0;
-      let heatStep = 0;
-      let airTurnover = 0;
-      let inletReaction = 0;
-      let outletReaction = 0;
-      let portJetBurned = 0;
-      let afterfirePulse = 0;
-      let knockPulse = 0;
-      let autoPulse = 0;
-      let autoAttemptPulse = 0;
-      let autoMissPulse = 0;
-      let autoHeatJ = 0;
-      let slapPulse = 0;
-      let outletFlame = 0;
-      let jetReaction = 0;
-      let blowdownPulse = 0;
-      let blowdownMuffle = 0;
-      let outletProducts = tail.gas.productFraction;
-      let outletRaw = tail.gas.fuelFraction;
-      const liveFlame = flame && frame.angle > flame.start && frame.angle < flame.start + flame.duration;
-      let injectionRatio = fuelRatio * plenumFreshAir / plenum.mass;
-      let intakeProducts = plenum.productFraction / (1 + injectionRatio);
-      let intakeRaw = (plenum.fuelFraction + injectionRatio) / (1 + injectionRatio);
-      let exhaustProducts = header.gas.productFraction;
-      let exhaustRaw = header.gas.fuelFraction;
+      fuelRatio = metering ? meteringRatio : 0;
+      intakeFlow = 0;
+      exhaustFlow = 0;
+      intakeJet = 0;
+      fuelBurnStep = 0;
+      heatStep = 0;
+      airTurnover = 0;
+      inletReaction = 0;
+      outletReaction = 0;
+      portJetBurned = 0;
+      afterfirePulse = 0;
+      knockPulse = 0;
+      autoPulse = 0;
+      autoAttemptPulse = 0;
+      autoMissPulse = 0;
+      autoHeatJ = 0;
+      slapPulse = 0;
+      outletFlame = 0;
+      jetReaction = 0;
+      blowdownPulse = 0;
+      blowdownMuffle = 0;
+      outletProducts = tail.gas.productFraction;
+      outletRaw = tail.gas.fuelFraction;
+      liveFlame = flame && frame.angle > flame.start && frame.angle < flame.start + flame.duration;
+      injectionRatio = fuelRatio * plenumFreshAir / plenum.mass;
+      intakeProducts = plenum.productFraction / (1 + injectionRatio);
+      intakeRaw = (plenum.fuelFraction + injectionRatio) / (1 + injectionRatio);
+      exhaustProducts = header.gas.productFraction;
+      exhaustRaw = header.gas.fuelFraction;
 
       if (index > 0) {
-        const adiabaticTemp = temp * (volume / frame.volume) ** (GAMMA - 1);
-        temp = adiabaticTemp;
-        volume = frame.volume;
-
-        const inletWall = inletTemp + 0.12 * (metal.head - settings.ambientTemp);
-        plenumTemp += (inletWall - plenumTemp) * -Math.expm1(-dt / 0.18);
-        let map = plenum.mass * GAS_CONSTANT * plenumTemp / plenumVolume;
-        const throttleLimit = (ambient - map) * plenumVolume / (GAMMA * GAS_CONSTANT * (ambient >= map ? inletTemp : plenumTemp));
-        const throttleMass = massFlow(throttleArea, ambient, inletTemp, map, plenumTemp) * dt;
-        const throughThrottle = clamp(throttleMass, Math.min(0, throttleLimit), Math.max(0, throttleLimit));
-        if (throughThrottle > 0) {
-          freshAir += throughThrottle;
-          plenumFreshAir += throughThrottle;
-          const energy = plenum.mass * CV * plenumTemp + throughThrottle * CP * inletTemp;
-          plenum.mass += throughThrottle;
-          plenum.air += throughThrottle;
-          plenumTemp = energy / (plenum.mass * CV);
-        } else {
-          const energy = plenum.mass * CV * plenumTemp + throughThrottle * CP * plenumTemp;
-          plenumFreshAir *= 1 + throughThrottle / plenum.mass;
-          plenum.remove(-throughThrottle);
-          plenumTemp = energy / (plenum.mass * CV);
-        }
-
-        map = plenum.mass * GAS_CONSTANT * plenumTemp / plenumVolume;
-        let pressure = cylinder.mass * GAS_CONSTANT * temp / volume;
-        const intakeTemp = map >= pressure ? plenumTemp : temp;
-        const intakeStiffness = GAMMA * GAS_CONSTANT * intakeTemp / volume;
-        const plenumStiffness = GAMMA * GAS_CONSTANT * intakeTemp / plenumVolume;
-        injectionRatio = fuelRatio * plenumFreshAir / plenum.mass;
-        const intakeLimit = (map - pressure) / (plenumStiffness + intakeStiffness * (map >= pressure ? 1 + injectionRatio : 1));
-        const intakeTransfer = massFlow(frame.intakeArea, map, plenumTemp, pressure, temp) * dt;
-        const intakeDelta = clamp(intakeTransfer, Math.max(-cylinder.mass * 0.65, Math.min(0, intakeLimit)), Math.min(plenum.mass * 0.8, Math.max(0, intakeLimit)));
-        if (intakeDelta > 0) {
-          const meteredFuel = intakeDelta * injectionRatio;
-          plenumFreshAir *= 1 - intakeDelta / plenum.mass;
-          const charge = intakeDelta + meteredFuel;
-          const liquid = film.deposit(meteredFuel, wallTemp - 273.15, settings.ambientTemp, rpm, settings.lambda, plugExposure);
-          const vaporFuel = meteredFuel - liquid;
-          const energy = cylinder.mass * CV * temp + (charge - liquid) * CP * plenumTemp;
-          const intakeEnergy = plenum.mass * CV * plenumTemp - intakeDelta * CP * plenumTemp;
-          intakeProducts = plenum.productFraction * intakeDelta / charge;
-          intakeRaw = (plenum.fuelFraction * intakeDelta + meteredFuel) / charge;
-          intakeFuelNet += intakeRaw * charge;
-          intakeMass += intakeDelta * plenum.air / plenum.mass;
-          plenum.transferTo(cylinder, intakeDelta);
-          cylinder.mass += vaporFuel;
-          cylinder.fuel += vaporFuel;
-          airTurnover = intakeDelta / cylinder.mass;
-          admittedFuel += meteredFuel;
-          intakeJet = intakeDelta * GAS_CONSTANT * plenumTemp / (dt * frame.intakeArea * map);
-          plenumTemp = intakeEnergy / (plenum.mass * CV);
-          const bulkSpeed = 0.38 * intakeJet * frame.intakeArea / intakeSeatArea;
-          chargeSpeed += (bulkSpeed - chargeSpeed) * charge / cylinder.mass;
-          temp = energy / (cylinder.mass * CV);
-          intakeFlow = charge / dt;
-        } else if (intakeDelta < 0) {
-          const fraction = -intakeDelta / cylinder.mass;
-          intakeMass += intakeDelta * cylinder.air / cylinder.mass;
-          newProducts *= 1 - fraction;
-          const returning = new GasCharge();
-          cylinder.transferTo(returning, -intakeDelta);
-          inletReaction = burnIntakeBackflow(returning, dt, liveFlame && temp > 650);
-          intakeRaw = returning.fuelFraction;
-          intakeProducts = returning.productFraction;
-          intakeFuelNet += intakeDelta * intakeRaw;
-          intakePortBurned += inletReaction;
-          const intakeEnergy = plenum.mass * CV * plenumTemp + returning.mass * CP * temp + 0.8 * LHV * inletReaction;
-          plenum.addFrom(returning, returning.mass);
-          plenumTemp = intakeEnergy / (plenum.mass * CV);
-          temp *= (1 - GAMMA * fraction) / (1 - fraction);
-          intakeFlow = intakeDelta / dt;
-        }
-
-        pressure = cylinder.mass * GAS_CONSTANT * temp / volume;
-        const portPressure = exhaustPressure + exhaustPulse.pipe;
-        const outgoingTemp = pressure >= portPressure ? temp : header.temp;
-        const exhaustStiffness = GAMMA * GAS_CONSTANT * outgoingTemp / volume;
-        const exhaustLimit = (pressure - portPressure) / exhaustStiffness;
-        const exhaustTransfer = massFlow(frame.exhaustArea, pressure, temp, portPressure, header.temp) * dt;
-        const exhaustDelta = clamp(exhaustTransfer, Math.min(0, exhaustLimit), Math.min(cylinder.mass * 0.65, Math.max(0, exhaustLimit)));
-        if (exhaustDelta > 0) {
-          if (!blowdownSeen && heat > 0 && burn?.fuel > 0 && frame.angle >= 540 - settings.exhaustOpen && exhaustDelta > 0.0015 * cylinder.mass) {
-            blowdownSeen = true;
-            // Both the pressure release and expulsion of a hot burned charge
-            // excite the same exhaust. Weak firings have a softer attack.
-            const pressureImpulse = Math.sqrt(clamp((pressure / portPressure - 1) / 2, 0, 1));
-            const thermalImpulse = smoothstep(310, 580, temp);
-            // A low-load cylinder may start discharging only as the piston
-            // rises. The expelled hot gas still excites the exhaust resonance.
-            const acousticEnergy = heat * (0.30 + 0.42 * pressureImpulse + 0.28 * thermalImpulse);
-            blowdownPulse = Math.min(1, (acousticEnergy / 620) ** 0.38);
-            const reacted = clamp(burnedFuel / burn.fuel, 0, 1);
-            blowdownMuffle = (1 - smoothstep(0.73, 0.95, burn.lambda)) * (1 - 0.46 * reacted);
-          }
-          exhaustRaw = cylinder.fuelFraction;
-          exhaustProducts = cylinder.productFraction;
-          const fraction = exhaustDelta / cylinder.mass;
-          const flameAtValve = liveFlame && burnedFuel > 0 && temp > 650 && cylinder.fuel > 1e-10;
-          // A hot blowdown pulse can ignite a rich previous discharge as the
-          // two mix. Reactivity travels and decays with the gases in the pipe.
-          const hotProducts = burnedFuel > 0 ? cylinder.productFraction * smoothstep(995, 1390, temp) : 0;
-          const activity = flameAtValve ? 1 : hotProducts;
-          let stream = cylinder;
-          let streamTemp = temp;
-          if (flameAtValve) {
-            stream = new GasCharge();
-            stream.addFrom(cylinder, exhaustDelta);
-            const velocity = exhaustDelta * GAS_CONSTANT * temp / (dt * frame.exhaustArea * pressure);
-            const residence = geometry.exhaustDiameter / Math.max(3, velocity);
-            const flameFraction = 1 - burnFraction(frame.angle - ANGLE_STEP / 2, flame.start, flame.duration);
-            portJetBurned = burnExhaustJet(stream, residence, flameFraction);
-            streamTemp += 0.8 * LHV * portJetBurned / (CP * exhaustDelta);
-          }
-          const front = header.exchange(stream, exhaustDelta, streamTemp, activity);
-          const out = tail.exchange(front.gas, exhaustDelta, front.temp, front.kernels);
-          exhausted.addFrom(out.gas, exhaustDelta);
-          exhaustTemperature += exhaustDelta * out.temp;
-          outletRaw = out.gas.fuelFraction;
-          outletProducts = out.gas.productFraction;
-          const outletSpeed = exhaustDelta / dt * GAS_CONSTANT * out.temp / (exhaustPressure * outletArea);
-          jetReaction = burnOutletJet(out, ambientAir, outletSpeed, geometry.exhaustDiameter);
-          plumeBurned += jetReaction;
-          outletFlame = Math.min(1, jetReaction * LHV / (dt * 2000));
-          newProducts *= 1 - fraction;
-          cylinder.remove(exhaustDelta);
-          temp *= (1 - GAMMA * fraction) / (1 - fraction);
-        } else if (exhaustDelta < 0) {
-          const amount = -exhaustDelta;
-          const back = tail.exchange(ambientAir, amount, inletTemp, 0);
-          const intoCylinder = header.exchange(back.gas, amount, back.temp, back.kernels);
-          const energy = cylinder.mass * CV * temp + amount * CP * intoCylinder.temp;
-          cylinder.addFrom(intoCylinder.gas, amount);
-          exhaustRaw = intoCylinder.gas.fuelFraction;
-          exhaustProducts = intoCylinder.gas.productFraction;
-          temp = energy / (cylinder.mass * CV);
-        }
-        outletReaction = portJetBurned + header.react(dt) + tail.react(dt);
-        header.light = Math.max(header.light, Math.min(1, portJetBurned * LHV / (dt * 4000)));
-        exhaustPortBurned += outletReaction;
-        const inletOnset = intakeGlow < 0.07;
-        intakeGlow = Math.max(intakeGlow * Math.exp(-dt / 0.007), clamp(inletReaction * LHV / 1.7, 0, 1));
-        exhaustGlow = Math.max(exhaustGlow * Math.exp(-dt / 0.012), header.light, tail.light, outletFlame);
-        if (!inletOnset || intakeGlow < 0.07) inletReaction = 0;
-        afterfirePulse = exhaustPulse.advance(dt, outletReaction, jetReaction, geometry.swept, outletArea,
-          geometry.exhaustDiameter, 0.42 * header.temp + 0.58 * tail.temp, tail.temp);
-        netExhaust += exhaustDelta;
-        exhaustFlow = exhaustDelta / dt;
-        intakeTravel += intakeFlow * dt / intakePortMass;
-        const exhaustPortMass = exhaustPressure / (GAS_CONSTANT * header.temp) * Math.PI * geometry.exhaustDiameter ** 2 / 4 * geometry.bore;
-        exhaustTravel += exhaustDelta / exhaustPortMass;
-        chargeSpeed *= Math.exp(-dt * (14 + 0.002 * rpm));
-
-        pressure = cylinder.mass * GAS_CONSTANT * temp / volume;
-        const start = frame.angle - ANGLE_STEP;
-        let lightAt = null;
-        if (!sparkSeen && frame.angle > sparkAt && start <= sparkAt) {
-          sparkSeen = true;
-          effectiveSpark = film.canSpark(ignition, variation);
-          if (!burn?.target) {
-            airAtSpark = cylinder.air;
-            burn = chargeAtIgnition(effectiveSpark);
-            if (burn.target > 0) lightAt = sparkAt;
-          }
-        }
-        // The end-gas integral predicts knock only while a propagating flame
-        // compresses an appreciable remaining charge. Sparkless ignition has
-        // separate hot-surface and exceptional hot-compression induction paths.
-        if (frame.angle > 180 + settings.intakeClose && frame.angle < 540 - settings.exhaustOpen &&
-            pressure > 1.8e5 && knockAt === null && (!flame || liveFlame) && canPropagate(cylinder)) {
-          const endTemp = liveFlame ? wallTemp + (flame.refTemp * (pressure / flame.refPressure) ** ((GAMMA - 1) / GAMMA) -
-            wallTemp) * Math.exp(-(frame.angle - flame.start) / (6 * Math.max(rpm, 180) * 0.020)) : temp;
-          induction += dt / ignitionDelay(settings.octane, pressure, endTemp);
-          if (liveFlame && burnedFuel > 0 && induction >= 1 + 0.20 * variation) {
-            const residual = 1 - burnFraction(start, flame.start, flame.duration);
-            if (residual > 0.08 && endTemp > 700) {
-              const share = clamp(0.10 + 0.42 * residual * smoothstep(680, 1020, endTemp), 0.10, 0.52);
-              knockAt = start;
-              knockBurn = { start, duration: Math.max(4, 6 * rpm * 0.00055), target: flame.target * residual * share };
-              flame = { ...flame, target: flame.target * (1 - share) };
-              const pressureRise = (GAMMA - 1) * 0.8 * LHV * knockBurn.target / volume;
-              knockPulse = Math.min(1, 0.24 * pressureRise / 2.5e5);
-            }
-          } else if (!flame && lightAt === null && autoFailureProbability === null) {
-            const surface = Math.max(film.tipTemp, metal.hotSpot, metal.deposit);
-            const fresh = 1 - cylinder.productFraction;
-            const wetting = 1 - 0.75 * film.wetness;
-            const exposure = fresh ** 2 * wetting * smoothstep(2.5e5, 12e5, pressure);
-            const gradient = Math.max(0, surface + 273.15 - temp);
-            const boundaryTemp = temp + 0.45 * gradient;
-            const boundaryRate = smoothstep(405, 665, surface) * smoothstep(600, 745, boundaryTemp) /
-              (0.0009 + ignitionDelay(settings.octane, pressure, boundaryTemp));
-            const incandescentRate = smoothstep(900, 1040, surface) * smoothstep(450, 680, temp) / 0.0025;
-            const hotCoverage = smoothstep(830, 1030, surface) * smoothstep(590, 795, temp);
-            const contact = kernelContact + (1 - kernelContact) * hotCoverage;
-            hotDwell += dt * exposure * contact * Math.max(boundaryRate, incandescentRate);
-            compressionDwell += dt * exposure * contact * smoothstep(655, 845, temp) *
-              smoothstep(85, 155, metal.head) / (0.002 + ignitionDelay(settings.octane, pressure, temp));
-            // Heat exchange depends on time and temperature difference at the
-            // patch. Both a miss and a firing charge can cool the surface.
-            const surfaceHeat = 0.040 * contact * exposure * dt * gradient;
-            if (surface === metal.deposit) metal.deposit -= surfaceHeat / 0.035;
-            else if (surface === metal.hotSpot) metal.hotSpot -= surfaceHeat / 0.16;
-            else film.tipTemp -= surfaceHeat / 0.20;
-            temp += surfaceHeat / (CV * cylinder.mass);
-            const required = 0.16 + 1.40 * kernelVariation ** 1.4;
-            if (Math.max(hotDwell, compressionDwell) >= required) {
-              const charge = chargeAtIgnition(true);
-              if (charge.target > 0) {
-                autoFailureProbability = kernelQuenchProbability(pressure, boundaryTemp, charge.lambda,
-                  cylinder.productFraction, film.wetness, (settings.kernelRadius ?? 0.9) / 1000);
-                autoAttemptPulse = 1;
-                autoMissPulse = Number((cycleVariation(cycleNumber + 104729) + 1) / 2 < autoFailureProbability);
-              }
-              if (autoAttemptPulse && !autoMissPulse) {
-                const mixing = 0.82 + 0.18 * smoothstep(0, 9, chargeSpeed);
-                const survival = (0.27 + 0.47 * smoothstep(680, 1030, boundaryTemp)) *
-                  (0.86 + 0.14 * variation) * fresh * wetting * mixing;
-                burn = { ...charge, target: charge.target * survival, quality: charge.quality * survival,
-                  duration: charge.duration * (1.14 + 0.62 * (1 - survival)) };
-                airAtSpark = cylinder.air;
-                autoAt = lightAt = start;
-                induction = 0;
-              }
-            }
-          }
-        }
-        if (lightAt !== null) flame = { ...burn, start: lightAt, refPressure: pressure, refTemp: temp, thermal: autoAt === lightAt };
-        if (flame && (start < flame.start + flame.duration || (knockBurn && start < knockBurn.start + knockBurn.duration))) {
-          const increment = burnFraction(frame.angle, flame.start, flame.duration) -
-            burnFraction(start, flame.start, flame.duration);
-          const abrupt = knockBurn ? knockBurn.target * (burnFraction(frame.angle, knockBurn.start, knockBurn.duration) -
-            burnFraction(start, knockBurn.start, knockBurn.duration)) : 0;
-          fuelBurnStep = cylinder.burn(flame.target * increment + abrupt, flame.airPerFuel, flame.coShare);
-          burnedFuel += fuelBurnStep;
-          newProducts += fuelBurnStep * (1 + flame.airPerFuel);
-          const chemicalHeat = LHV * fuelBurnStep * (1 - 0.44 * flame.coShare);
-          if (flame.thermal) {
-            autoHeatJ = chemicalHeat;
-            if (autoAttemptPulse) {
-              const referencePower = ambient * geometry.swept * Math.max(rpm, 180) / 120;
-              autoPulse = autoHeatJ / (autoHeatJ + referencePower * dt);
-            }
-          }
-          heatStep = 0.8 * chemicalHeat;
-          heat += heatStep;
-          temp += heatStep / (cylinder.mass * CV);
-        }
-        const vapor = film.evaporate(dt, wallTemp - 273.15, airTurnover, burn?.fuel ? fuelBurnStep / burn.fuel : 0, heatStep);
-        cylinder.fuel += vapor;
-        cylinder.mass += vapor;
-        temp += (wallTemp - temp) * vapor / cylinder.mass;
-        const wallCoefficient = 62 + 0.009 * rpm + 29 * Math.sqrt(pressure / ambient);
-        const exchange = cylinder.mass * CV * -Math.expm1(-wallCoefficient * frame.surface * dt / (cylinder.mass * CV));
-        const pistonHeat = exchange * pistonShare * (temp - metal.piston - 273.15);
-        const headHeat = exchange * (1 - pistonShare) * (temp - metal.head - 273.15);
-        temp -= (pistonHeat + headHeat) / (cylinder.mass * CV);
-        // Of the chemical heat, 80% entered the gas. Direct flame-wall loss
-        // supplies a further 12% to the metal. Evaporating the film draws latent heat.
-        const direct = 0.15 * heatStep - 340000 * vapor;
-        metal.advance(dt, coolant, headHeat + 0.58 * direct, pistonHeat + 0.42 * direct);
-        metal.heatSpot(dt, settings.hotSpotTemp, heatStep, temp);
-        const leak = ringLeakage(cylinder, volume, temp, ambient, ringArea, dt);
-        blowbyFuel += leak.fuel;
-        newProducts *= 1 - leak.fraction;
-        temp = leak.temp;
-        const netGasForce = (cylinder.mass * GAS_CONSTANT * temp / volume - ambient) * geometry.area;
-        slapPulse = skirt.advance(dt, frame, netGasForce, rpm, metal, settings.skirtClearance ?? 65);
-        mapSum += plenum.mass * GAS_CONSTANT * plenumTemp / plenumVolume;
+        admitAir();
+        exchangeIntake();
+        exchangeExhaust();
+        igniteCharge();
+        burnCharge();
+        exchangeHeat();
       }
-
-      if (collect) {
-        const pressure = cylinder.mass * GAS_CONSTANT * temp / volume;
-        const gasTorque = (pressure - ambient) * frame.volumeDerivative;
-        const rubbingTorque = pistonFriction(geometry, frame, pressure - ambient, skirt.force);
-        if (index > 0) {
-          // Integrate the same phase-resolved torque trace the shaft actually
-          // follows. Absolute cylinder work also includes crankcase displacement.
-          const previous = samples.at(-1);
-          const shaftWork = 0.5 * (previous.gasTorque + gasTorque) * ANGLE_STEP * RADIANS;
-          const gasWork = shaftWork + ambient * (volume - previous.volume);
-          work += shaftWork;
-          if (frame.angle <= 180 || frame.angle > 540) pumpWork += shaftWork;
-          else if (frame.angle <= 360) compressionWork -= gasWork;
-          else expansionWork += gasWork;
-          rubbingWork += 0.5 * (previous.rubbingTorque + rubbingTorque) * ANGLE_STEP * RADIANS;
-        }
-        peakTemp = Math.max(peakTemp, temp);
-        peakPressure = Math.max(peakPressure, pressure);
-        const products = cylinder.productFraction;
-        // The unburned zone follows its isentrope during flame travel at common pressure.
-        let hotVolume = products;
-        if (flame && newProducts > 0 && frame.angle < 540 - settings.exhaustOpen) {
-          const unburnedTemp = flame.refTemp * (pressure / flame.refPressure) ** ((GAMMA - 1) / GAMMA);
-          hotVolume = clamp(1 - (1 - products) * unburnedTemp / temp, products, 1);
-        }
-        samples.push({
-          angle: frame.angle, pressure, temp, volume, gasTorque, rubbingTorque,
-          intakeFlow, exhaustFlow, intakeJet, chargeSpeed,
-          position: frame.position, intake: frame.intake, exhaust: frame.exhaust,
-          mass: cylinder.mass, rawFuel: cylinder.fuel, burnedFuel, products, hotVolume,
-          wallFilm: film.wall, plugFilm: film.plug, plugFouled: Number(film.fouled), tipTemp: film.tipTemp,
-          pistonTemp: metal.piston, headTemp: metal.head, blockTemp: metal.block,
-          intakeGlow, exhaustGlow, headerGlow: header.light, tailGlow: tail.light, outletFlame, blowdownPulse, blowdownMuffle,
-          runnerTemp: header.temp, outletTemp: tail.temp, pipeWallTemp: header.wall, hotSpotTemp: metal.hotSpot, depositTemp: metal.deposit, plenumTemp,
-          induction, knockPulse, autoPulse, autoAttemptPulse, autoMissPulse, autoFailureProbability: autoFailureProbability ?? 0,
-          autoHeatJ, autoPowerKW: autoHeatJ / (dt * 1000), thermalOrigin: Number(Boolean(flame?.thermal)),
-          exhaustPressurePa: exhaustPulse.pressure, exhaustFuelMg: (header.gas.fuel + tail.gas.fuel) * 1e6, afterfireHz: exhaustPulse.resonance,
-          skirtOffset: skirt.offset, skirtClearance: skirt.clearance, sideForce: skirt.force, skirtSide: skirt.side, skirtImpact: skirt.impact, slapPulse,
-          backfirePulse: Math.min(1, inletReaction * LHV / 1.7), afterfirePulse,
-          newHotVolume: products > 1e-9 ? hotVolume * clamp(newProducts / (products * cylinder.mass), 0, 1) : 0,
-          fuelFraction: cylinder.fuelFraction, intakeProducts, intakeRaw, exhaustProducts, exhaustRaw,
-          intakeTravel, exhaustTravel, headerProducts: header.gas.productFraction, headerRaw: header.gas.fuelFraction,
-          runnerProducts: outletProducts, runnerRaw: outletRaw,
-          burned: burn?.fuel > 0 ? burnedFuel / burn.fuel : 0, burnRate: fuelBurnStep / ANGLE_STEP,
-        });
-        if (replay) {
-          checkpoints.push({
-            cylinder: cylinder.copy(), plenum: plenum.copy(), plenumFreshAir, header: header.copy(), tail: tail.copy(), exhaustPulse: { ...exhaustPulse }, exhausted: exhausted.copy(),
-            film: { ...film }, metal: { ...metal }, skirt: { ...skirt }, temp, plenumTemp, chargeSpeed, intakeGlow, exhaustGlow,
-            startFuel, cleanedFuel, blowbyFuel, intakeFuelNet, intakePortBurned, exhaustPortBurned, plumeBurned,
-            work, pumpWork, compressionWork, expansionWork, rubbingWork, heat, airAtSpark, burn, flame, effectiveSpark, sparkSeen, sparkAt, burnedFuel, newProducts,
-            induction, hotDwell, compressionDwell, knockAt, knockBurn, autoAt, autoFailureProbability,
-            admittedFuel, netExhaust, exhaustTemperature, blowdownSeen, peakTemp, peakPressure, mapSum, intakeMass, freshAir, intakeTravel, exhaustTravel,
-          });
-        }
-      }
+      if (collect) recordSample();
     }
 
     carryFlame = flame && flame.start + flame.duration > 720 ? { ...flame, start: flame.start - 720 } : null;

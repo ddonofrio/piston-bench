@@ -57,6 +57,11 @@ export class GasCharge {
   }
 
   copy() {
-    return Object.assign(new GasCharge(), this);
+    const copy = new GasCharge(this.mass);
+    copy.air = this.air;
+    copy.fuel = this.fuel;
+    copy.reactedFuel = this.reactedFuel;
+    copy.coFuel = this.coFuel;
+    return copy;
   }
 }

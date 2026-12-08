@@ -34,6 +34,22 @@ export default {
       heaterRiseC: 45, coilTimeS: 50, pullOff: 0.45,
     },
   },
+  // Car for road mode. Curb mass is the lightest published Chevette figure
+  // (1,843 lb) plus a 75 kg driver. Every other value is estimated: a
+  // 4-speed manual, 155/80 R13 tires and a small 1970s hatchback body.
+  vehicle: {
+    mass: 836 + 75,
+    rotatingMassFactor: 1.04,
+    gearRatios: [3.75, 2.16, 1.38, 1.0],
+    finalDrive: 3.7,
+    tireRadius: 0.289,
+    drivetrainEfficiency: 0.92,
+    clutchTorque: 180,
+    dragCoefficient: 0.4,
+    frontalArea: 1.75,
+    rollingResistance: 0.013,
+    maxBrakeDeceleration: 8,
+  },
   dyno: { stopTorque: 120, fullTorque: 250 },
   gauges: { torque: 120, power: 50 },
   ranges: {
@@ -45,6 +61,7 @@ export default {
     blockInertia: { max: 4 },
     mountStiffness: { max: 200 },
     mountDamping: { max: 80 },
+    gear: { max: 4 },
   },
   settings: {
     cylinders: 4,
@@ -90,6 +107,7 @@ export default {
     'blockInertia', 'mountStiffness', 'mountDamping',
   ],
   sources: [
+    { label: 'Wikipedia · Chevrolet Chevette (curb weight, transmissions)', url: 'https://en.wikipedia.org/wiki/Chevrolet_Chevette' },
     { label: 'GM Heritage · 1976 Chevrolet Chevette', url: 'https://www.gm.com/heritage/collection/chevrolet/1976-chevrolet-chevette' },
     { label: 'Automobile-catalog · 1976 Chevette Scooter', url: 'https://www.automobile-catalog.com/car/1976/187670/chevrolet_chevette_scooter.html' },
     { label: 'Metro Moulded Parts · 1976 Chevette guide', url: 'https://metroparts.com/Classic-Car-Guides-Ratings-Features/Chevrolet/1976-Chevrolet-Chevette-Catalog/' },

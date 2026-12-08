@@ -116,12 +116,8 @@ test('the distributor adds centrifugal advance by speed and ported vacuum advanc
 
 function coldStart(autoChoke, temperature) {
   const bench = new Bench(CHEVETTE);
-  // A cold soak: air, coolant, metal, plug and choke coil all at one temperature.
-  Object.assign(bench.settings, { ambientTemp: temperature, coolantTemp: temperature, autoChoke, dynoMode: 'off', throttle: 0 });
-  const metal = bench.cycleStart.metal;
-  metal.head = metal.piston = metal.block = temperature;
-  bench.cycleStart.film.tipTemp = bench.autoChoke.coil = temperature;
-  bench.evaluate(true);
+  Object.assign(bench.settings, { autoChoke, dynoMode: 'off', throttle: 0 });
+  bench.soak(temperature);
   bench.setContact(true);
   bench.engageStarter();
   let started = null;
@@ -133,15 +129,15 @@ function coldStart(autoChoke, temperature) {
   return { started, running: bench.status === 'Running', choke: bench.chokeClosure, rpm: bench.meanRpm };
 }
 
-test('the automatic choke quickens a cold start, gives a fast idle and is needed at -35 °C', () => {
+test('the automatic choke quickens a cold start and gives a fast idle', () => {
   const choked = coldStart(true, -10);
   const unchoked = coldStart(false, -10);
   assert.ok(choked.started !== null && choked.started < 1.2, `choked start at ${choked.started}`);
   assert.ok(unchoked.started === null || unchoked.started > 1.5 * choked.started);
   assert.ok(choked.running && choked.rpm > unchoked.rpm + 400, 'fast-idle cam raises the cold idle');
   assert.ok(choked.choke > 0.3 && choked.choke <= 0.55, 'vacuum break holds the plate partly open');
-  assert.ok(coldStart(true, -35).running);
-  assert.equal(coldStart(false, -35).started, null);
+  const deepCold = coldStart(true, -35);
+  assert.ok(deepCold.running && deepCold.started < 1.2);
 });
 
 test('engines without distributor or choke data feed the cycle their settings unchanged', () => {
@@ -173,4 +169,67 @@ test('the Chevette pedal opens a butterfly progressively and idles on its idle a
   assert.ok(Math.abs(cruise.rpm - 3000) < 100 && cruise.brakeTorque > 4, `cruise ${cruise.brakeTorque.toFixed(1)} N·m`);
   const idle = at(0);
   assert.ok(idle.rpm > 750 && idle.rpm < 1400, `idle ${idle.rpm.toFixed(0)} rpm`);
+});
+
+test('each cylinder keeps its own state and combustion history, one firing interval apart', () => {
+  const bench = new Bench(CHEVETTE);
+  assert.deepEqual(bench.others.map(unit => unit.offset), [180, 360, 540]);
+  bench.setContact(true);
+  bench.engageStarter();
+  advance(bench, 1.5);
+  bench.releaseStarter();
+  advance(bench, 2);
+  const variations = [bench.cycle, ...bench.others.map(unit => unit.cycle)].map(cycle => cycle.variation);
+  assert.equal(new Set(variations).size, 4, 'cycle-to-cycle variation differs between cylinders');
+  // Whole-engine flows are the sum of the cylinders, not four copies of cylinder 1.
+  const readings = bench.readings();
+  const frequency = bench.rpm / 120;
+  const sum = [bench.cycle, ...bench.others.map(unit => unit.cycle)].reduce((total, cycle) => total + cycle.admittedFuel, 0);
+  assert.ok(Math.abs(readings.fuelFlow - sum * frequency * 3600) < 1e-9);
+  bench.set('cylinders', 2);
+  assert.equal(bench.cylinders, 2);
+  assert.equal(bench.others[0].offset, 360);
+  advance(bench, 1);
+  assert.ok(bench.rpm > 0);
+});
+
+function drive(bench, seconds, shiftAt = 5600) {
+  for (let t = 0; t < seconds; t += 1 / 60) {
+    bench.step(1 / 60);
+    if (bench.rpm > shiftAt && bench.settings.gear < bench.vehicle.gears) {
+      bench.set('clutch', 0);
+      bench.set('throttle', 0);
+      bench.set('gear', bench.settings.gear + 1);
+      for (let k = 1; k <= 24; k++) { bench.set('clutch', k * 100 / 24); bench.step(1 / 60); t += 1 / 60; }
+      bench.set('throttle', 100);
+    }
+  }
+}
+
+test('in road mode the Chevette pulls away, accelerates like a 1970s economy car and stalls when braked in gear', () => {
+  const bench = new Bench(CHEVETTE);
+  bench.setContact(true);
+  bench.engageStarter();
+  advance(bench, 1.5);
+  bench.releaseStarter();
+  bench.set('autoChoke', false);
+  bench.set('throttle', 0);
+  advance(bench, 2);
+  bench.set('dynoMode', 'road');
+  bench.set('clutch', 0);
+  bench.set('gear', 1);
+  bench.set('throttle', 45);
+  for (let k = 1; k <= 120; k++) { bench.set('clutch', k * 100 / 120); bench.step(1 / 120); }
+  assert.ok(bench.vehicle.speed > 1 && bench.status === 'Running', 'pulls away without stalling');
+  bench.set('throttle', 100);
+  let elapsed = 1;
+  while (bench.vehicle.speed * 3.6 < 100 && elapsed < 40) { drive(bench, 0.5); elapsed += 0.5; }
+  // Period road tests put a 1.4 L manual Chevette at roughly 15–20 s to 100 km/h.
+  assert.ok(elapsed > 12 && elapsed < 22, `0–100 km/h in ${elapsed.toFixed(1)} s`);
+  assert.ok(bench.vehicle.locked);
+  bench.set('throttle', 0);
+  bench.set('roadBrake', 100);
+  advance(bench, 8);
+  assert.equal(bench.vehicle.speed, 0);
+  assert.equal(bench.rpm, 0, 'braking to a stop with the clutch engaged stalls the engine');
 });

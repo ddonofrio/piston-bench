@@ -464,3 +464,4 @@ dialog::backdrop { background: #172620a8; }
 .preset-control select { max-width: 15rem; }
 .knob-grid.six { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 #timing-total { margin-left: 6px; color: var(--muted); font-weight: 600; }
+.vehicle-state { margin: 0 0 3px; font: 700 0.9rem var(--mono); color: #1d4434; }
