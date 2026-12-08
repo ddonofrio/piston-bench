@@ -5,7 +5,6 @@ import { LHV } from './gas.js';
 import { rotatingFriction } from './piston.js';
 import { AutoChoke, chokedIntake } from './choke.js';
 import { centrifugalAdvance, VacuumUnit } from './ignition.js';
-import { Vehicle } from './vehicle.js';
 import { settingSpecs, specFor } from './settings.js';
 import { DEFAULT_PRESET_ID, getPreset, presetSettings } from './presets/index.js';
 
@@ -56,7 +55,6 @@ export class Bench {
     this.settings = presetSettings(this.preset.id);
     this.vacuumUnit = new VacuumUnit(this.preset.ignition);
     this.autoChoke = new AutoChoke(this.preset.carburetor?.choke, this.settings.ambientTemp);
-    this.vehicle = this.preset.vehicle ? new Vehicle(this.preset.vehicle) : null;
     this.rpm = 0;
     this.meanRpm = 0;
     this.angle = 68;
@@ -140,8 +138,10 @@ export class Bench {
       const { min, max } = this.bounds(name);
       value = clamp(value, min, max);
     }
-    if (name === 'dynoMode' && value === 'hold' && this.settings.dynoStop) return;
-    if (name === 'dynoMode' && value === 'road' && !this.hasVehicle) return;
+    if (name === 'dynoMode') {
+      if (!['off', 'speed', 'torque', 'hold'].includes(value)) return;
+      if (value === 'hold' && this.settings.dynoStop) return;
+    }
     if (this.settings[name] === value) return;
     this.settings[name] = value;
     if (name === 'cylinders') this.others = this.buildOthers();
@@ -196,8 +196,6 @@ export class Bench {
     this.evaluate(false, true);
     this.settingsRevision++;
   }
-  get hasVehicle() { return Boolean(this.vehicle); }
-  get roadMode() { return this.hasVehicle && this.settings.dynoMode === 'road'; }
 
   get hasAdvanceCurve() { return Boolean(this.preset.ignition); }
   get hasChoke() { return Boolean(this.preset.carburetor?.choke); }
@@ -288,7 +286,7 @@ export class Bench {
 
   get dynoDemand() {
     const s = this.settings;
-    if (s.dynoMode === 'off' || s.dynoMode === 'road') return 0;
+    if (s.dynoMode === 'off') return 0;
     if (s.dynoMode === 'hold') return this.dynoFullTorque;
     if (s.dynoMode === 'torque') return s.dynoTorque;
     if (s.dynoSpeed === 0) return s.dynoLimit;
@@ -387,15 +385,10 @@ export class Bench {
     const friction = this.frictionAt(midAngle);
     this.instantTorque = gas;
     this.instantFriction = moving ? friction : 0;
-    // In road mode the clutch couples the crankshaft to the car instead of the dynamometer.
-    const s = this.settings;
-    const clutch = this.roadMode ? this.vehicle.couple(dt, oldRpm * RAD_PER_RPM, gas + starter + push - friction,
-      s.inertia, { gear: s.gear, clutch: s.clutch / 100, brake: s.roadBrake / 100, grade: s.roadGrade }) : 0;
-    if (moving || this.cranking || push > 0 || clutch !== 0) {
+    if (moving || this.cranking || push > 0) {
       const brake = this.dynoTorque;
-      const accel = (gas + starter + push - friction - brake - clutch) / s.inertia;
+      const accel = (gas + starter + push - friction - brake) / this.settings.inertia;
       this.rpm = Math.max(0, oldRpm + accel * dt / RAD_PER_RPM);
-      if (this.roadMode) this.vehicle.follow(this.rpm * RAD_PER_RPM, s.gear);
     }
     this.meanRpm += (this.rpm - this.meanRpm) * -Math.expm1(-dt / 0.12);
     if (this.time - this.speedTrace.at(-1).time >= 0.010) {
@@ -628,13 +621,6 @@ export class Bench {
       dynoTorque: this.dynoTorque,
       dynoPower: this.dynoTorque * angularSpeed / 1000,
       cylinders,
-      vehicleSpeed: this.vehicle ? this.vehicle.speed * 3.6 : null,
-      gear: this.vehicle ? this.settings.gear : null,
-      clutchTorque: this.roadMode ? this.vehicle.clutchTorque : null,
-      clutchSlip: this.roadMode ? this.vehicle.slip / RAD_PER_RPM : null,
-      wheelPower: this.roadMode ? this.vehicle.clutchTorque * this.rpm * RAD_PER_RPM * this.vehicle.spec.drivetrainEfficiency / 1000 : null,
-      roadLoad: this.roadMode ? this.vehicle.roadForce : null,
-      tripDistance: this.vehicle ? this.vehicle.distance / 1000 : null,
       sparkAdvance: this.sparkAdvance, distributorAdvance: this.distributorAdvance,
       vacuumAdvance: this.hasAdvanceCurve && this.settings.advanceCurve ? this.vacuumUnit.degrees : 0,
       vacuumSignal: this.vacuumUnit.signal,

@@ -174,7 +174,6 @@
                     <option value="speed" selected>Speed hold</option>
                     <option value="torque">Constant torque</option>
                     <option value="hold">Brake to zero</option>
-                    <option value="road" data-needs="vehicle">Road (vehicle)</option>
                   </select>
                 </label>
                 <button class="limit-stop" id="dyno-stop" type="button" aria-pressed="true" title="Engage or release the dynamometer torque stop"><i aria-hidden="true"></i><span id="limit-label">Stop on</span></button>
@@ -189,18 +188,6 @@
               <div data-dyno-modes="speed" data-control="dynoSpeed" data-short-label="Target speed"></div>
               <div data-dyno-modes="torque" data-control="dynoTorque" data-short-label="Brake load"></div>
               <div data-dyno-modes="speed" data-control="dynoLimit" data-short-label="Torque limit"></div>
-            </div>
-          </fieldset>
-
-          <fieldset class="control-group vehicle-console" data-needs="vehicle">
-            <legend>Vehicle · road mode</legend>
-            <p class="panel-caption" id="vehicle-summary"></p>
-            <p class="vehicle-state" role="status"><output id="vehicle-state">0 km/h · neutral</output></p>
-            <div class="knob-grid four">
-              <div data-dyno-modes="road" data-control="gear" data-short-label="Gear"></div>
-              <div data-dyno-modes="road" data-control="clutch" data-short-label="Clutch"></div>
-              <div data-dyno-modes="road" data-control="roadBrake" data-short-label="Brake"></div>
-              <div data-dyno-modes="road" data-control="roadGrade" data-short-label="Grade"></div>
             </div>
           </fieldset>
 
@@ -323,7 +310,7 @@
         <p>The reference configuration is a 72 mm bore, 61.4 mm stroke, naturally aspirated gasoline single with one intake and one exhaust poppet valve.</p>
         <h3>Cycle and dynamometer</h3>
         <p>Hold Starter to crank with the ignition key in either position. The key powers the spark circuit. Fuel metering can deliver gasoline with the key off. Switch fuel off to crank dry. Bump start applies a short mechanical push to the shaft. The rpm graph shows compression dips and individual firing impulses.</p>
-        <p>The dynamometer models a passive hysteresis brake. Free shaft releases the load. With the torque stop engaged, manual demand is limited to 25 N·m and tapers as the flywheel runs low on energy for the next compression stroke. Release the stop for the full 100 N·m range and Brake to zero. At standstill, the load cell reads the torque reacting against the shaft, and absorbed power is zero.</p>
+        <p>The dynamometer models a passive hysteresis brake. Free shaft releases the load. The torque stop limits manual demand to the value shown on the stop button and tapers the load as the flywheel runs low on energy for the next compression stroke. Release the stop to use the full brake scale or select Brake to zero. At standstill, the load cell reads the torque reacting against the shaft, and absorbed power is zero.</p>
         <p>The crank follows cylinder pressure, slider-crank geometry, friction, starter torque and flywheel inertia. The equal and opposite torque excites the block on its elastic mounts. Live data reports block rotation, instantaneous shaft speed and peak-to-peak speed variation. Mount stiffness, damping and block inertia are adjustable.</p>
         <h3>Charge motion and exhaust</h3>
         <p>During coast-down, compression takes energy from the shaft and expansion returns part of it. Closing the throttle increases pumping losses. Ring leakage, heat transfer and mechanical friction dissipate energy. Select T–θ for signed gas torque over the cycle. All readings gives compression and expansion work, engine braking torque and stored shaft energy. Geometry controls the combined rotational inertia, initially 0.070 kg·m².</p>

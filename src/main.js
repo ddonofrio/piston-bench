@@ -118,15 +118,6 @@ const operatingGroups = {
     ['ve', 'Volumetric efficiency', '%', 1],
     ['backPressure', 'Exhaust manifold pressure', 'kPa(a)', 1],
   ],
-  'Vehicle (road mode)': [
-    ['vehicleSpeed', 'Road speed', 'km/h', 1],
-    ['gear', 'Selected gear', '', 0],
-    ['clutchTorque', 'Torque through the clutch', 'N·m', 1],
-    ['clutchSlip', 'Clutch slip, engine minus gearbox input', 'rpm', 0],
-    ['wheelPower', 'Power at the wheels', 'kW', 2],
-    ['roadLoad', 'Aerodynamic and grade resistance', 'N', 0],
-    ['tripDistance', 'Distance travelled', 'km', 3],
-  ],
   'Shaft output and efficiency': [
     ['instantRpm', 'Instantaneous shaft speed', 'rpm', 0],
     ['speedRipple', 'Speed variation per cycle, peak to peak', 'rpm', 0],
@@ -438,15 +429,9 @@ function showPreset() {
   const order = preset.engine.firingOrder.length > 1 ? ` · firing order ${preset.engine.firingOrder.join('-')}` : '';
   showValue(byId('preset-summary'), preset.summary + order);
   for (const element of document.querySelectorAll('[data-needs]')) {
-    const needs = element.dataset.needs;
-    element.hidden = needs === 'choke' ? !bench.hasChoke : needs === 'vehicle' ? !bench.hasVehicle : !bench.hasAdvanceCurve;
+    element.hidden = element.dataset.needs === 'choke' ? !bench.hasChoke : !bench.hasAdvanceCurve;
   }
   byId('fuel-knobs').className = `knob-grid ${bench.hasChoke ? 'six' : 'five'}`;
-  if (bench.hasVehicle) {
-    const { spec } = bench.vehicle;
-    showValue(byId('vehicle-summary'), `${Math.round(spec.mass)} kg · ${spec.gearRatios.length} speeds ` +
-      `${spec.gearRatios.map(ratio => ratio.toFixed(2)).join(' / ')} · final drive ${spec.finalDrive.toFixed(2)}`);
-  }
   const cylinders = bench.cylinders;
   const layout = cylinders === 1 ? 'Single cylinder' : `${cylinders} cylinders`;
   showValue(byId('engine-description'), `${layout} · Four-stroke gasoline · `);
@@ -570,11 +555,6 @@ function showReadings(values, sample) {
   service.title = plugState + ' · ' + values.plugWetness.toFixed(0) + '% wetting · Chamber fuel film ' + values.wallFilmMass.toFixed(2) + ' mg';
   if (bench.hasAdvanceCurve) {
     showValue(byId('timing-total'), bench.settings.advanceCurve ? `total ${values.sparkAdvance.toFixed(0)}°` : 'curve off');
-  }
-  if (bench.hasVehicle) {
-    const gear = bench.settings.gear === 0 ? 'neutral' : `gear ${bench.settings.gear}`;
-    const mode = bench.roadMode ? (bench.vehicle.locked ? 'clutch locked' : bench.settings.gear ? 'clutch slipping' : '') : 'select Road mode to drive';
-    showValue(byId('vehicle-state'), `${values.vehicleSpeed.toFixed(0)} km/h · ${gear}${mode ? ' · ' + mode : ''}`);
   }
   showValue(byId('brake-command'), values.dynoDemand.toFixed(1) + ' N·m');
   byId('load-demand').value = String(values.dynoDemand);

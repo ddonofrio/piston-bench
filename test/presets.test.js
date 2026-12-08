@@ -193,43 +193,42 @@ test('each cylinder keeps its own state and combustion history, one firing inter
   assert.ok(bench.rpm > 0);
 });
 
-function drive(bench, seconds, shiftAt = 5600) {
-  for (let t = 0; t < seconds; t += 1 / 60) {
-    bench.step(1 / 60);
-    if (bench.rpm > shiftAt && bench.settings.gear < bench.vehicle.gears) {
-      bench.set('clutch', 0);
-      bench.set('throttle', 0);
-      bench.set('gear', bench.settings.gear + 1);
-      for (let k = 1; k <= 24; k++) { bench.set('clutch', k * 100 / 24); bench.step(1 / 60); t += 1 / 60; }
-      bench.set('throttle', 100);
-    }
-  }
-}
+test('all engine presets run on a free shaft and can be braked to a standstill', () => {
+  for (const { id } of presets) {
+    const bench = new Bench(id);
+    bench.setContact(true);
+    bench.engageStarter();
+    advance(bench, 1.5);
+    bench.releaseStarter();
+    advance(bench, 2);
+    assert.ok(Math.abs(bench.meanRpm - bench.settings.dynoSpeed) < 150, id);
 
-test('in road mode the Chevette pulls away, accelerates like a 1970s economy car and stalls when braked in gear', () => {
-  const bench = new Bench(CHEVETTE);
-  bench.setContact(true);
-  bench.engageStarter();
-  advance(bench, 1.5);
-  bench.releaseStarter();
-  bench.set('autoChoke', false);
-  bench.set('throttle', 0);
-  advance(bench, 2);
-  bench.set('dynoMode', 'road');
-  bench.set('clutch', 0);
-  bench.set('gear', 1);
-  bench.set('throttle', 45);
-  for (let k = 1; k <= 120; k++) { bench.set('clutch', k * 100 / 120); bench.step(1 / 120); }
-  assert.ok(bench.vehicle.speed > 1 && bench.status === 'Running', 'pulls away without stalling');
-  bench.set('throttle', 100);
-  let elapsed = 1;
-  while (bench.vehicle.speed * 3.6 < 100 && elapsed < 40) { drive(bench, 0.5); elapsed += 0.5; }
-  // Period road tests put a 1.4 L manual Chevette at roughly 15–20 s to 100 km/h.
-  assert.ok(elapsed > 12 && elapsed < 22, `0–100 km/h in ${elapsed.toFixed(1)} s`);
-  assert.ok(bench.vehicle.locked);
-  bench.set('throttle', 0);
-  bench.set('roadBrake', 100);
-  advance(bench, 8);
-  assert.equal(bench.vehicle.speed, 0);
-  assert.equal(bench.rpm, 0, 'braking to a stop with the clutch engaged stalls the engine');
+    bench.set('dynoMode', 'torque');
+    const load = bench.settings.dynoTorque;
+    bench.set('dynoMode', 'road');
+    assert.equal(bench.settings.dynoMode, 'torque', id);
+    assert.equal(bench.dynoTorque, load, id);
+
+    bench.set('dynoMode', 'off');
+    advance(bench, 1);
+    assert.equal(bench.dynoTorque, 0, id);
+    assert.ok(bench.rpm > 0, id);
+
+    bench.set('dynoStop', false);
+    bench.set('dynoMode', 'hold');
+    advance(bench, 3);
+    bench.engageStarter();
+    advance(bench, 0.5);
+    const held = bench.readings();
+    assert.equal(held.instantRpm, 0, id);
+    assert.equal(held.dynoDemand, bench.dynoFullTorque, id);
+    assert.ok(held.dynoTorque > 0, id);
+    assert.equal(held.dynoPower, 0, id);
+
+    bench.set('dynoMode', 'off');
+    advance(bench, 1);
+    bench.releaseStarter();
+    advance(bench, 1);
+    assert.equal(bench.status, 'Running', id);
+  }
 });

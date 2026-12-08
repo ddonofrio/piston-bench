@@ -3,8 +3,8 @@ import testSingleCylinder from './test-single-cylinder.js';
 import { settingsFrom, specFor } from '../settings.js';
 
 // A preset is plain data: engine metadata, dynamometer capacity, gauge
-// scales, control range overrides and setting overrides. Add a vehicle by
-// adding a file here; nothing else in the simulator names a specific engine.
+// scales, control range overrides and setting overrides. Register each engine
+// here so the simulation can work with any preset.
 export const presets = [chevetteScooter1976, testSingleCylinder];
 export const DEFAULT_PRESET_ID = chevetteScooter1976.id;
 export const TEST_PRESET_ID = testSingleCylinder.id;
