@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Bench } from '../src/bench.js';
-import { calculateCycle, engineTrace, torqueAt } from '../src/cycle.js';
+import { calculateCycle, engineTrace, throttleOpening, torqueAt } from '../src/cycle.js';
 import { interpolate } from '../src/ignition.js';
 import { getPreset, presets, presetSettings, TEST_PRESET_ID } from '../src/presets/index.js';
 import { settingSpecs } from '../src/settings.js';
@@ -15,7 +15,8 @@ function advance(bench, seconds) {
 test('every preset only sets known controls, inside its own ranges', () => {
   for (const preset of presets) {
     const settings = presetSettings(preset.id);
-    for (const name of [...Object.keys(preset.ranges), ...preset.estimated]) assert.ok(settingSpecs[name], `${preset.id}: ${name}`);
+    for (const name of Object.keys(preset.ranges)) assert.ok(settingSpecs[name], `${preset.id}: ${name}`);
+    for (const name of preset.estimated) assert.ok(name in settings, `${preset.id}: ${name}`);
     for (const name of Object.keys(settingSpecs)) {
       const bench = new Bench(preset.id);
       const { min, max } = bench.spec(name);
@@ -113,13 +114,13 @@ test('the distributor adds centrifugal advance by speed and ported vacuum advanc
   assert.equal(bench.cycle.sparkAt, 360 - bench.settings.advance);
 });
 
-function coldStart(autoChoke) {
+function coldStart(autoChoke, temperature) {
   const bench = new Bench(CHEVETTE);
-  // A cold soak: air, coolant, metal, plug and choke coil all at -10 °C.
-  Object.assign(bench.settings, { ambientTemp: -10, coolantTemp: -10, autoChoke, dynoMode: 'off', throttle: 0, idleBypass: 30 });
+  // A cold soak: air, coolant, metal, plug and choke coil all at one temperature.
+  Object.assign(bench.settings, { ambientTemp: temperature, coolantTemp: temperature, autoChoke, dynoMode: 'off', throttle: 0 });
   const metal = bench.cycleStart.metal;
-  metal.head = metal.piston = metal.block = -10;
-  bench.cycleStart.film.tipTemp = bench.autoChoke.coil = -10;
+  metal.head = metal.piston = metal.block = temperature;
+  bench.cycleStart.film.tipTemp = bench.autoChoke.coil = temperature;
   bench.evaluate(true);
   bench.setContact(true);
   bench.engageStarter();
@@ -129,16 +130,18 @@ function coldStart(autoChoke) {
     if (started === null && bench.status === 'Running') started = i / 120;
     if (bench.starterHeld && (started !== null || i > 120 * 3)) bench.releaseStarter();
   }
-  return { started, running: bench.status === 'Running', choke: bench.chokeClosure };
+  return { started, running: bench.status === 'Running', choke: bench.chokeClosure, rpm: bench.meanRpm };
 }
 
-test('at -10 °C the automatic choke starts the Chevette and keeps it running; without it the engine stalls', () => {
-  const choked = coldStart(true);
-  const unchoked = coldStart(false);
+test('the automatic choke quickens a cold start, gives a fast idle and is needed at -35 °C', () => {
+  const choked = coldStart(true, -10);
+  const unchoked = coldStart(false, -10);
   assert.ok(choked.started !== null && choked.started < 1.2, `choked start at ${choked.started}`);
-  assert.ok(choked.running);
+  assert.ok(unchoked.started === null || unchoked.started > 1.5 * choked.started);
+  assert.ok(choked.running && choked.rpm > unchoked.rpm + 400, 'fast-idle cam raises the cold idle');
   assert.ok(choked.choke > 0.3 && choked.choke <= 0.55, 'vacuum break holds the plate partly open');
-  assert.equal(unchoked.running, false);
+  assert.ok(coldStart(true, -35).running);
+  assert.equal(coldStart(false, -35).started, null);
 });
 
 test('engines without distributor or choke data feed the cycle their settings unchanged', () => {
@@ -146,4 +149,28 @@ test('engines without distributor or choke data feed the cycle their settings un
   assert.equal(bench.cycleSettings(), bench.settings);
   assert.equal(bench.chokeClosure, 0);
   assert.equal(bench.distributorAdvance, 0);
+});
+
+test('the Chevette pedal opens a butterfly progressively and idles on its idle air', () => {
+  const settings = presetSettings(CHEVETTE);
+  const opening = throttle => throttleOpening({ ...settings, throttle });
+  assert.equal(opening(0), 0);
+  assert.equal(opening(100), 1);
+  assert.ok(opening(20) > 0.05 && opening(20) < 0.12, 'a fifth of the pedal is a light cruise, not a closed plate');
+  const at = throttle => {
+    const bench = new Bench(CHEVETTE);
+    bench.setContact(true);
+    bench.engageStarter();
+    advance(bench, 1.5);
+    bench.releaseStarter();
+    bench.set('autoChoke', false);
+    bench.set('throttle', throttle);
+    if (throttle === 0) bench.set('dynoMode', 'off');
+    advance(bench, 5);
+    return bench.readings();
+  };
+  const cruise = at(20);
+  assert.ok(Math.abs(cruise.rpm - 3000) < 100 && cruise.brakeTorque > 4, `cruise ${cruise.brakeTorque.toFixed(1)} N·m`);
+  const idle = at(0);
+  assert.ok(idle.rpm > 750 && idle.rpm < 1400, `idle ${idle.rpm.toFixed(0)} rpm`);
 });

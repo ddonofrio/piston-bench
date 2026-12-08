@@ -30,7 +30,7 @@ export default {
   // Automatic choke: bimetal coil on the block with an electric heater.
   carburetor: {
     choke: {
-      enrichment: 0.32, fastIdleThrottle: 16, closedBelowC: 5, openAboveC: 70,
+      enrichment: 0.32, fastIdleThrottle: 10, closedBelowC: 5, openAboveC: 70,
       heaterRiseC: 45, coilTimeS: 50, pullOff: 0.45,
     },
   },
@@ -61,8 +61,10 @@ export default {
     exhaustOpen: 54,
     exhaustClose: 14,
     throttleDiameter: 31,
-    throttle: 38,
-    idleBypass: 0,
+    throttle: 25,
+    // Butterfly closed-plate angle and the idle air that sets about 1,100 rpm.
+    throttleClosedAngle: 7,
+    idleBypass: 13.5,
     advance: 10,
     octane: 91,
     backPressure: 8,
@@ -83,7 +85,7 @@ export default {
   // Besides the keys below, both distributor curves and every choke value are estimated.
   estimated: [
     'rodRatio', 'intakeValveDiameter', 'exhaustValveDiameter', 'intakeLift', 'exhaustLift',
-    'intakeOpen', 'intakeClose', 'exhaustOpen', 'exhaustClose', 'throttleDiameter', 'advance',
+    'intakeOpen', 'intakeClose', 'exhaustOpen', 'exhaustClose', 'throttleDiameter', 'throttleClosedAngle', 'idleBypass', 'advance',
     'backPressure', 'revLimit', 'inertia', 'blockMass', 'starterTorque', 'starterSpeed',
     'blockInertia', 'mountStiffness', 'mountDamping',
   ],

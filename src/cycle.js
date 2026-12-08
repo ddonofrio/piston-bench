@@ -158,6 +158,19 @@ function ignitionCharge(gas, rpm, chargeSpeed, variation, enabled, referenceAirM
   return result;
 }
 
+// Fraction of the bore the throttle exposes at a given pedal position. With
+// a closed-plate angle, the pedal turns a butterfly linearly from that angle
+// to fully open, and the gap grows as 1 − cos φ / cos φ₀. Without one, a power
+// law stands in for the generic bench's throttle.
+export function throttleOpening(settings) {
+  const pedal = clamp(settings.throttle / 100, 0, 1);
+  if (settings.throttleClosedAngle === undefined) return pedal ** 2.6;
+  if (pedal >= 1) return 1;
+  const closed = settings.throttleClosedAngle * RADIANS;
+  const plate = closed + (Math.PI / 2 - closed) * pedal;
+  return 1 - Math.cos(plate) / Math.cos(closed);
+}
+
 // Kinematics and valve areas depend only on geometry and cam settings, yet
 // the bench re-evaluates the cycle many times a second. Keep a few recent
 // tables so a speed or throttle change does not rebuild them.
@@ -223,7 +236,7 @@ export function calculateCycle(settings, rpm, ignition, fuel, initialState = nul
   // its share of the total effective area.
   const throttleDiameter = (settings.throttleDiameter ?? 400 * geometry.bore) / 1000;
   const bypassArea = (settings.idleBypass ?? 0) * 1e-6 / geometry.cylinders;
-  const throttleArea = Math.PI * throttleDiameter ** 2 / 4 * 0.77 * (settings.throttle / 100) ** 2.6 / geometry.cylinders + bypassArea;
+  const throttleArea = Math.PI * throttleDiameter ** 2 / 4 * 0.77 * throttleOpening(settings) / geometry.cylinders + bypassArea;
   const intakeDuration = 180 + settings.intakeOpen + settings.intakeClose;
   const exhaustDuration = 180 + settings.exhaustOpen + settings.exhaustClose;
   const intakeSeatArea = 0.66 * Math.PI * geometry.intakeDiameter ** 2 / 4;

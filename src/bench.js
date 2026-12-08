@@ -5,7 +5,7 @@ import { rotatingFriction } from './piston.js';
 import { ChamberMetal } from './thermal.js';
 import { AutoChoke, chokedIntake } from './choke.js';
 import { centrifugalAdvance, VacuumUnit } from './ignition.js';
-import { specFor } from './settings.js';
+import { settingSpecs, specFor } from './settings.js';
 import { DEFAULT_PRESET_ID, getPreset, presetSettings } from './presets/index.js';
 
 const FIRING_THRESHOLD_RPM = 120;
@@ -29,6 +29,10 @@ export class Bench {
   get dynoStopTorque() { return this.preset.dyno.stopTorque; }
   get dynoFullTorque() { return this.preset.dyno.fullTorque; }
   spec(name) { return specFor(name, this.preset.ranges); }
+
+  // The speed-hold loop was tuned on the 0.070 kg·m² test rotor. Scaling its
+  // gains with the preset's rotor keeps the same closed-loop response.
+  get dynoGainScale() { return (this.preset.settings.inertia ?? settingSpecs.inertia.initial) / settingSpecs.inertia.initial; }
 
   reset() {
     this.settings = presetSettings(this.preset.id);
@@ -171,7 +175,9 @@ export class Bench {
   get chokeClosure() {
     if (!this.hasChoke) return 0;
     if (!this.settings.autoChoke) return this.settings.choke / 100;
-    return this.autoChoke.closure(this.firing && this.rpm > 500);
+    // The vacuum break holds the plate partly open whenever the engine turns
+    // above cranking speed, whether or not the last cycle fired.
+    return this.autoChoke.closure(this.meanRpm > 500);
   }
 
   // The settings the cylinder actually sees: the operator's controls after the
@@ -234,7 +240,7 @@ export class Bench {
     if (s.dynoMode === 'hold') return this.dynoFullTorque;
     if (s.dynoMode === 'torque') return s.dynoTorque;
     if (s.dynoSpeed === 0) return s.dynoLimit;
-    return clamp(Math.max(0, this.shaftTorque) + 0.028 * (this.meanRpm - s.dynoSpeed) + this.dynoTrim, 0, s.dynoLimit);
+    return clamp(Math.max(0, this.shaftTorque) + 0.028 * this.dynoGainScale * (this.meanRpm - s.dynoSpeed) + this.dynoTrim, 0, s.dynoLimit);
   }
 
   get dynoTorque() {
@@ -316,7 +322,7 @@ export class Bench {
       const error = this.meanRpm - this.settings.dynoSpeed;
       const demand = this.dynoDemand;
       if ((demand > 0 || error > 0) && (demand < this.settings.dynoLimit || error < 0)) {
-        this.dynoTrim = clamp(this.dynoTrim + 0.012 * error * dt, -this.settings.dynoLimit, this.settings.dynoLimit);
+        this.dynoTrim = clamp(this.dynoTrim + 0.012 * this.dynoGainScale * error * dt, -this.settings.dynoLimit, this.settings.dynoLimit);
       }
     }
     const midAngle = oldAngle + oldRpm * 3 * dt;
