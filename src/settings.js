@@ -35,6 +35,7 @@ export const settingSpecs = {
   mountDamping: { label: 'Mount roll damping', unit: 'N·m·s/rad', min: 1, max: 28, step: 0.5, initial: 5.5 },
   ambientPressure: { label: 'Ambient pressure', unit: 'kPa(a)', min: 70, max: 115, step: 0.1, initial: 101.3 },
   ambientTemp: { label: 'Intake air temperature', unit: '°C', min: -50, max: 150, step: 1, initial: 22 },
+  outsideTemp: { label: 'Outside air temperature', unit: '°C', min: -40, max: 50, step: 1, initial: 22 },
   coolantTemp: { label: 'Coolant inlet temperature', unit: '°C', min: -40, max: 210, step: 1, initial: 85 },
   blockMass: { label: 'Effective block mass', unit: 'kg', min: 2, max: 20, step: 0.1, initial: 6 },
   hotSpotTemp: { label: 'Hot spot heater setpoint', unit: '°C', min: 0, max: 1100, step: 5, initial: 0 },

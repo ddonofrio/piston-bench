@@ -107,10 +107,10 @@ export class Bench {
     this.recordTemperatures();
   }
 
-  // Bring a stopped engine to thermal equilibrium at one temperature: air,
-  // coolant, every cylinder's metal and plug, and the choke coil.
+  // Bring a stopped engine to thermal equilibrium at one temperature: intake
+  // and outside air, coolant, every cylinder's metal and plug, and the choke coil.
   soak(temperature) {
-    this.settings.ambientTemp = this.settings.coolantTemp = temperature;
+    this.settings.ambientTemp = this.settings.coolantTemp = this.settings.outsideTemp = temperature;
     for (const state of [this.cycleStart, ...this.others.map(unit => unit.cycleStart)]) {
       Object.assign(state.metal, { head: temperature, piston: temperature, block: temperature,
         hotSpot: temperature, deposit: temperature });
@@ -587,6 +587,7 @@ export class Bench {
       pistonTemperature: physical.pistonTemp, chamberTemperature: physical.headTemp,
       blockTemperature: physical.blockTemp, blockHeatCapacity: this.settings.blockMass * this.settings.blockSpecificHeat / 1000,
       coolantTemperature: this.settings.coolantTemp, inletTemperature: this.settings.ambientTemp,
+      outsideTemperature: this.settings.outsideTemp, blockSurfaceLoss: (physical.blockSurfaceLoss ?? 0) * cylinders,
       knockCount: this.lastCombustion.knock.count, preignitionCount: this.lastCombustion.auto.count,
       autoAttempts: this.autoAttempts, autoMisses: this.autoMisses,
       autoQuenchPercent: this.lastQuenchProbability === null ? null : 100 * this.lastQuenchProbability,

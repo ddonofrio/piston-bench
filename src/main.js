@@ -47,6 +47,8 @@ const operatingGroups = {
     ['blockTemperature', 'Engine block temperature', '°C', 1],
     ['coolantTemperature', 'Coolant inlet temperature', '°C', 1],
     ['inletTemperature', 'Intake air temperature', '°C', 1],
+    ['outsideTemperature', 'Outside air temperature', '°C', 1],
+    ['blockSurfaceLoss', 'Block heat loss to outside air', 'W', 0],
     ['blockHeatCapacity', 'Effective block heat capacity', 'kJ/K', 2],
     ['peakPressure', 'Peak cylinder pressure', 'bar(a)', 1],
     ['peakTemp', 'Peak cylinder temperature', '°C', 0],

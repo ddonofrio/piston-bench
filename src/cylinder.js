@@ -8,8 +8,9 @@ const CRANK_DEGREES = 720;
 // share a combustion history.
 const SEED_SPACING = 100003;
 
-// A starting state for one cylinder: a motored cycle from cold metal.
-export function coldCylinderState(settings, cylinders, metalTemp = 22) {
+// A starting state for one cylinder: a motored cycle from metal soaked at the
+// outside air temperature.
+export function coldCylinderState(settings, cylinders, metalTemp = settings.outsideTemp ?? 22) {
   const state = calculateCycle(settings, 280, false, false).endState;
   state.film = new FuelFilm(settings.ambientTemp);
   state.metal = new ChamberMetal(settings.bore / 1000, settings.blockMass / cylinders, metalTemp,

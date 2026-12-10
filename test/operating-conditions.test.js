@@ -7,6 +7,7 @@ import { defaultSettings } from '../src/settings.js';
 import { EngineAudioSignal } from '../src/audio-signal.js';
 import { exhaustPressureStep } from '../src/exhaust.js';
 import { kernelQuenchProbability } from '../src/secondary-combustion.js';
+import { surfaceCoefficient } from '../src/thermal.js';
 
 function advance(bench, seconds) {
   for (let i = 0; i < Math.round(120 * seconds); i++) bench.step(1 / 120);
@@ -511,4 +512,29 @@ test('rich combustion softens the normal exhaust waveform while retaining an aud
   const normal = measure(0), rich = measure(0.9);
   assert.ok(rich.energy > 0.35 * normal.energy);
   assert.ok(rich.highFrequencyWeight < 0.4 * normal.highFrequencyWeight);
+});
+
+test('a colder room draws more heat from the block surface and leaves it cooler', () => {
+  const readings = [-30, 45].map((outside) => {
+    const b = new Bench(TEST_PRESET_ID);
+    b.set('blockMass', 2);
+    b.set('outsideTemp', outside);
+    b.setContact(true);
+    b.engageStarter();
+    advance(b, 1.5);
+    b.releaseStarter();
+    advance(b, 10);
+    const r = b.readings();
+    assert.equal(r.outsideTemperature, outside);
+    return r;
+  });
+  const [cold, hot] = readings;
+  assert.ok(cold.blockSurfaceLoss > hot.blockSurfaceLoss + 50);
+  assert.ok(cold.blockTemperature < hot.blockTemperature);
+});
+
+test('free convection and radiation give a typical still-air surface coefficient', () => {
+  const h = surfaceCoefficient(85, 22);
+  assert.ok(h > 9 && h < 14, `h = ${h}`);
+  assert.ok(surfaceCoefficient(85, -10) * 95 > h * 63);
 });

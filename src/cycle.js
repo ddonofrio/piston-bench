@@ -230,6 +230,7 @@ export function calculateCycle(settings, rpm, ignition, fuel, initialState = nul
   const state = prior ?? initialState;
   const metal = new ChamberMetal(geometry.bore, (settings.blockMass ?? 6) / geometry.cylinders, coolant, state?.metal,
     settings.blockSpecificHeat);
+  metal.outside = settings.outsideTemp ?? coolant;
   const sparkAt = prior?.sparkSeen ? prior.sparkAt : wrapAngle(360 - settings.advance);
   const plenumVolume = 3 * geometry.swept;
   // The throttle and bypass feed every cylinder. Each cylinder's plenum sees
@@ -357,7 +358,7 @@ export function calculateCycle(settings, rpm, ignition, fuel, initialState = nul
         rubbingTorque: pistonFriction(geometry, current, pressure - ambient, skirt.force),
         headerGlow: header.light, tailGlow: tail.light, pipeWallTemp: header.wall, runnerTemp: header.temp, outletTemp: tail.temp,
         hotSpotTemp: metal.hotSpot, depositTemp: metal.deposit, skirtImpact: skirt.impact, plenumTemp,
-        tipTemp: film.tipTemp, pistonTemp: metal.piston, headTemp: metal.head, blockTemp: metal.block, position: current.position,
+        tipTemp: film.tipTemp, pistonTemp: metal.piston, headTemp: metal.head, blockTemp: metal.block, blockSurfaceLoss: metal.surfaceLoss, position: current.position,
         intake: current.intake, exhaust: current.exhaust, gasTorque: (pressure - ambient) * current.volumeDerivative,
         mass: cylinder.mass, rawFuel: cylinder.fuel, fuelFraction: cylinder.fuelFraction, wallFilm: film.wall, plugFilm: film.plug, plugFouled: Number(film.fouled) };
       if (replay.soakTime > 0) Object.assign(samples[resumeIndex], { outletFlame: 0, burnRate: 0, knockPulse: 0, autoPulse: 0, slapPulse: 0,
@@ -700,7 +701,7 @@ export function calculateCycle(settings, rpm, ignition, fuel, initialState = nul
         position: frame.position, intake: frame.intake, exhaust: frame.exhaust,
         mass: cylinder.mass, rawFuel: cylinder.fuel, burnedFuel, products, hotVolume,
         wallFilm: film.wall, plugFilm: film.plug, plugFouled: Number(film.fouled), tipTemp: film.tipTemp,
-        pistonTemp: metal.piston, headTemp: metal.head, blockTemp: metal.block,
+        pistonTemp: metal.piston, headTemp: metal.head, blockTemp: metal.block, blockSurfaceLoss: metal.surfaceLoss,
         intakeGlow, exhaustGlow, headerGlow: header.light, tailGlow: tail.light, outletFlame, blowdownPulse, blowdownMuffle,
         runnerTemp: header.temp, outletTemp: tail.temp, pipeWallTemp: header.wall, hotSpotTemp: metal.hotSpot, depositTemp: metal.deposit, plenumTemp,
         induction, knockPulse, autoPulse, autoAttemptPulse, autoMissPulse, autoFailureProbability: autoFailureProbability ?? 0,
